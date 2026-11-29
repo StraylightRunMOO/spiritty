@@ -6,23 +6,23 @@
  * `src/selection_manager.cpp`. Clipboard I/O is intentionally deferred to
  * the host (browser DOM clipboard, ImGui demo, Embind layer).
  */
-#define SPIRITTY_BUILDING 1
+#define ESC_BUILDING 1
 
 #include "internal.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-struct sp_selmgr {
-    struct sp_terminal* owner;
-    sp_selection sel;
+struct esc_selmgr {
+    struct esc_terminal* owner;
+    esc_selection sel;
 };
 
 /* ---- Helpers ----------------------------------------------------------- */
 
 /* Order endpoints so start <= end in row-major order. */
-static sp_selection sp_sel_normalized(const sp_selection* s) {
-    sp_selection n = *s;
+static esc_selection esc_sel_normalized(const esc_selection* s) {
+    esc_selection n = *s;
     bool swap = (n.start_row > n.end_row) ||
                 (n.start_row == n.end_row && n.start_col > n.end_col);
     if (swap) {
@@ -35,10 +35,10 @@ static sp_selection sp_sel_normalized(const sp_selection* s) {
     return n;
 }
 
-static void sp_word_boundaries(struct sp_terminal* t, int32_t row, int32_t col,
+static void esc_word_boundaries(struct esc_terminal* t, int32_t row, int32_t col,
                                int32_t* out_start, int32_t* out_end) {
-    const sp_line* ln = sp_buffer_line_const(t->buf, row);
-    int32_t cols = sp_buffer_cols(t->buf);
+    const esc_line* ln = esc_buffer_line_const(t->buf, row);
+    int32_t cols = esc_buffer_cols(t->buf);
     if (!ln || cols == 0 || col < 0 || col >= cols) {
         *out_start = col;
         *out_end   = col;
@@ -46,43 +46,43 @@ static void sp_word_boundaries(struct sp_terminal* t, int32_t row, int32_t col,
     }
     /* Walk forward past non-word chars to find a word. */
     int32_t c = col;
-    while (c < cols && !sp_codepoint_is_word(ln->cells[c].codepoint)) c++;
+    while (c < cols && !esc_codepoint_is_word(ln->cells[c].codepoint)) c++;
     if (c >= cols) { *out_start = col; *out_end = col; return; }
 
     int32_t start = c, end = c;
-    while (start > 0 && sp_codepoint_is_word(ln->cells[start - 1].codepoint)) start--;
-    while (end + 1 < cols && sp_codepoint_is_word(ln->cells[end + 1].codepoint)) end++;
+    while (start > 0 && esc_codepoint_is_word(ln->cells[start - 1].codepoint)) start--;
+    while (end + 1 < cols && esc_codepoint_is_word(ln->cells[end + 1].codepoint)) end++;
     *out_start = start;
     *out_end   = end;
 }
 
-static void sp_apply_mode(struct sp_terminal* t, sp_selection* s) {
-    if (s->mode == SP_SEL_LINE) {
-        int32_t cols = sp_buffer_cols(t->buf);
+static void esc_apply_mode(struct esc_terminal* t, esc_selection* s) {
+    if (s->mode == ESC_SEL_LINE) {
+        int32_t cols = esc_buffer_cols(t->buf);
         s->start_col = 0;
         s->end_col   = cols > 0 ? cols - 1 : 0;
-    } else if (s->mode == SP_SEL_WORD) {
+    } else if (s->mode == ESC_SEL_WORD) {
         int32_t a, b;
-        sp_word_boundaries(t, s->start_row, s->start_col, &a, &b);
+        esc_word_boundaries(t, s->start_row, s->start_col, &a, &b);
         s->start_col = a;
         int32_t c, d;
-        sp_word_boundaries(t, s->end_row, s->end_col, &c, &d);
+        esc_word_boundaries(t, s->end_row, s->end_col, &c, &d);
         s->end_col = d;
     }
 }
 
 /* ---- Public API -------------------------------------------------------- */
 
-sp_selmgr* sp_selmgr_create(struct sp_terminal* owner) {
-    sp_selmgr* sm = (sp_selmgr*)calloc(1, sizeof *sm);
+esc_selmgr* esc_selmgr_create(struct esc_terminal* owner) {
+    esc_selmgr* sm = (esc_selmgr*)calloc(1, sizeof *sm);
     if (!sm) return NULL;
     sm->owner = owner;
     return sm;
 }
 
-void sp_selmgr_destroy(sp_selmgr* sm) { free(sm); }
+void esc_selmgr_destroy(esc_selmgr* sm) { free(sm); }
 
-void sp_selmgr_begin(sp_selmgr* sm, int32_t row, int32_t col, sp_sel_mode mode) {
+void esc_selmgr_begin(esc_selmgr* sm, int32_t row, int32_t col, esc_sel_mode mode) {
     if (!sm) return;
     sm->sel.active    = true;
     sm->sel.mode      = mode;
@@ -90,40 +90,40 @@ void sp_selmgr_begin(sp_selmgr* sm, int32_t row, int32_t col, sp_sel_mode mode) 
     sm->sel.start_col = col;
     sm->sel.end_row   = row;
     sm->sel.end_col   = col;
-    sp_apply_mode(sm->owner, &sm->sel);
+    esc_apply_mode(sm->owner, &sm->sel);
 }
 
-void sp_selmgr_extend(sp_selmgr* sm, int32_t row, int32_t col) {
+void esc_selmgr_extend(esc_selmgr* sm, int32_t row, int32_t col) {
     if (!sm || !sm->sel.active) return;
     sm->sel.end_row = row;
     sm->sel.end_col = col;
-    sp_apply_mode(sm->owner, &sm->sel);
+    esc_apply_mode(sm->owner, &sm->sel);
 }
 
-void sp_selmgr_clear(sp_selmgr* sm) {
+void esc_selmgr_clear(esc_selmgr* sm) {
     if (!sm) return;
     memset(&sm->sel, 0, sizeof sm->sel);
 }
 
-bool sp_selmgr_active(const sp_selmgr* sm) {
+bool esc_selmgr_active(const esc_selmgr* sm) {
     return sm && sm->sel.active;
 }
 
-const sp_selection* sp_selmgr_selection(const sp_selmgr* sm) {
+const esc_selection* esc_selmgr_selection(const esc_selmgr* sm) {
     return sm ? &sm->sel : NULL;
 }
 
 /* ---- Text extraction --------------------------------------------------- */
 
-char* sp_selmgr_text(const sp_selmgr* sm) {
+char* esc_selmgr_text(const esc_selmgr* sm) {
     if (!sm || !sm->sel.active || !sm->owner || !sm->owner->buf) {
         char* empty = (char*)malloc(1);
         if (empty) empty[0] = '\0';
         return empty;
     }
 
-    sp_selection n = sp_sel_normalized(&sm->sel);
-    int32_t cols = sp_buffer_cols(sm->owner->buf);
+    esc_selection n = esc_sel_normalized(&sm->sel);
+    int32_t cols = esc_buffer_cols(sm->owner->buf);
 
     /* Concatenate per-line ranges with newlines between rows. */
     size_t cap = 256, len = 0;
@@ -132,13 +132,13 @@ char* sp_selmgr_text(const sp_selmgr* sm) {
     out[0] = '\0';
 
     for (int32_t r = n.start_row; r <= n.end_row; ++r) {
-        const sp_line* ln = sp_buffer_line_const(sm->owner->buf, r);
+        const esc_line* ln = esc_buffer_line_const(sm->owner->buf, r);
         if (!ln) continue;
         int32_t s = (r == n.start_row) ? n.start_col : 0;
         int32_t e = (r == n.end_row)   ? n.end_col   : cols - 1;
-        /* sp_line_text_range is half-open [start, end); selection endpoints
+        /* esc_line_text_range is half-open [start, end); selection endpoints
          * are inclusive — bump end by one. */
-        char* part = sp_line_text_range(ln, s, e + 1);
+        char* part = esc_line_text_range(ln, s, e + 1);
         if (!part) continue;
         size_t plen = strlen(part);
         size_t need = len + plen + 2;

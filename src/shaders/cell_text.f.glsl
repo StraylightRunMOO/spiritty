@@ -2,10 +2,10 @@
 //
 // Compiled in three flavors via specialization:
 //   - default:                  raster grayscale atlas (R8), one-tap
-//   - SPIRITTY_USE_MSDF:        multi-channel SDF, scalable, no zoom thrash
-//   - SPIRITTY_HAS_COLOR_GLYPHS bit-flag at runtime: color atlas (RGBA8)
+//   - ESC_USE_MSDF:        multi-channel SDF, scalable, no zoom thrash
+//   - ESC_HAS_COLOR_GLYPHS bit-flag at runtime: color atlas (RGBA8)
 //
-// SPIRITTY_USE_LINEAR_CORRECTION (raster path only) reverse-engineers an
+// ESC_USE_LINEAR_CORRECTION (raster path only) reverse-engineers an
 // alpha that yields the same perceptual stroke weight as gamma-incorrect
 // blending while keeping the framebuffer in linear space.
 
@@ -15,13 +15,13 @@ in  vec4 v_bg;
 flat in uint v_flags;
 
 uniform sampler2D u_atlas;
-#ifdef SPIRITTY_HAS_COLOR_GLYPHS
+#ifdef ESC_HAS_COLOR_GLYPHS
 uniform sampler2D u_atlas_color;
 #endif
 
 out vec4 out_color;
 
-#ifdef SPIRITTY_USE_MSDF
+#ifdef ESC_USE_MSDF
 uniform float u_msdf_px_range;  // pixel range used at atlas generation
 
 float median(float a, float b, float c) {
@@ -38,10 +38,10 @@ float msdf_alpha() {
 #endif
 
 void main() {
-#ifdef SPIRITTY_HAS_COLOR_GLYPHS
+#ifdef ESC_HAS_COLOR_GLYPHS
     if ((v_flags & 2u) != 0u) {
         vec4 c = texture(u_atlas_color, v_atlas_uv);  // assumed premul linear
-      #ifndef SPIRITTY_USE_LINEAR_BLENDING
+      #ifndef ESC_USE_LINEAR_BLENDING
         if (c.a > 0.0) {
             c.rgb /= c.a;
             c = unlinearize(c);
@@ -53,7 +53,7 @@ void main() {
     }
 #endif
 
-#ifdef SPIRITTY_USE_MSDF
+#ifdef ESC_USE_MSDF
     float a = msdf_alpha();
 #else
     float a = texture(u_atlas, v_atlas_uv).r;
@@ -61,7 +61,7 @@ void main() {
 
     vec4 fg = v_fg;
 
-#if defined(SPIRITTY_USE_LINEAR_BLENDING) && defined(SPIRITTY_USE_LINEAR_CORRECTION) && !defined(SPIRITTY_USE_MSDF)
+#if defined(ESC_USE_LINEAR_BLENDING) && defined(ESC_USE_LINEAR_CORRECTION) && !defined(ESC_USE_MSDF)
     // Lifted from Ghostty: solve for the alpha that, under linear blending,
     // produces the luminance gamma-incorrect blending would have yielded.
     float fg_l = luminance(fg.rgb);
@@ -73,7 +73,7 @@ void main() {
     }
 #endif
 
-#ifndef SPIRITTY_USE_LINEAR_BLENDING
+#ifndef ESC_USE_LINEAR_BLENDING
     if (fg.a > 0.0) {
         fg.rgb /= fg.a;
         fg = unlinearize(fg);

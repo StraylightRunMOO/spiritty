@@ -1,23 +1,23 @@
 /*
- * embind.cpp — JavaScript/TypeScript bindings for the Spiritty C ABI.
+ * embind.cpp — JavaScript/TypeScript bindings for the ESCapade C ABI.
  *
  * This is the only C++ translation unit in the WASM build. Everything it
- * does is wrap C functions in spiritty.h with Embind machinery so the TS
- * wrapper in ts/src/spiritty.ts can drive them.
+ * does is wrap C functions in escapade.h with Embind machinery so the TS
+ * wrapper in ts/src/escapade.ts can drive them.
  *
  * Build flags (set in bindings/CMakeLists.txt):
  *   -sMODULARIZE=1 -sEXPORT_ES6=1 -sUSE_WEBGL2=1
  *   -sALLOW_MEMORY_GROWTH=1 -sFILESYSTEM=0 -O3 -flto
- *   --emit-tsd spiritty.d.ts
+ *   --emit-tsd escapade.d.ts
  *
  * Design notes:
- *  - sp_options is a `value_object` — TS passes a plain object; Embind
+ *  - esc_options is a `value_object` — TS passes a plain object; Embind
  *    copies fields by name into the C struct.
- *  - sp_terminal is wrapped in a `SpTerminalHandle` RAII class so the
- *    JS GC reaping the handle calls sp_terminal_destroy automatically.
- *  - sp_terminal_write takes a Uint8Array via emscripten::val to avoid an
+ *  - esc_terminal is wrapped in a `EscTerminalHandle` RAII class so the
+ *    JS GC reaping the handle calls esc_terminal_destroy automatically.
+ *  - esc_terminal_write takes a Uint8Array via emscripten::val to avoid an
  *    extra JS-side malloc/free trip per chunk.
- *  - The renderer is created in-WASM (sp_renderer_webgl_create) and
+ *  - The renderer is created in-WASM (esc_renderer_webgl_create) and
  *    attached internally — TS never holds a renderer handle directly.
  */
 
@@ -27,8 +27,8 @@
 #include <cstring>
 #include <string>
 
-#include "spiritty/spiritty.h"
-#include "spiritty/spiritty_renderer.h"
+#include "escapade/escapade.h"
+#include "escapade/escapade_renderer.h"
 
 using emscripten::class_;
 using emscripten::val;
@@ -39,37 +39,37 @@ using emscripten::register_vector;
 namespace {
 
 /* RAII handle that owns a terminal + its WebGL renderer. JS keeps a
- * reference; when the JS object is collected, ~SpTerminalHandle runs and
+ * reference; when the JS object is collected, ~EscTerminalHandle runs and
  * tears the C objects down in the right order. */
-class SpTerminalHandle {
+class EscTerminalHandle {
 public:
-    explicit SpTerminalHandle(const sp_options& opts)
-        : term_(sp_terminal_create(&opts))
+    explicit EscTerminalHandle(const esc_options& opts)
+        : term_(esc_terminal_create(&opts))
         , renderer_(nullptr)
     {
         if (term_) {
-            renderer_ = sp_renderer_webgl_create();
+            renderer_ = esc_renderer_webgl_create();
             if (renderer_) {
-                sp_terminal_attach_renderer(term_, renderer_);
+                esc_terminal_attach_renderer(term_, renderer_);
             }
         }
     }
 
-    SpTerminalHandle(const SpTerminalHandle&)            = delete;
-    SpTerminalHandle& operator=(const SpTerminalHandle&) = delete;
+    EscTerminalHandle(const EscTerminalHandle&)            = delete;
+    EscTerminalHandle& operator=(const EscTerminalHandle&) = delete;
 
-    ~SpTerminalHandle() {
+    ~EscTerminalHandle() {
         /* Detach before destroying renderer so the terminal's pointer
          * is cleared before we free the renderer's storage. */
         if (term_) {
-            sp_terminal_attach_renderer(term_, nullptr);
+            esc_terminal_attach_renderer(term_, nullptr);
         }
         if (renderer_) {
-            sp_renderer_webgl_destroy(renderer_);
+            esc_renderer_webgl_destroy(renderer_);
             renderer_ = nullptr;
         }
         if (term_) {
-            sp_terminal_destroy(term_);
+            esc_terminal_destroy(term_);
             term_ = nullptr;
         }
     }
@@ -84,7 +84,7 @@ public:
          * with a byte offset + length into the WASM heap directly. */
         if (!term_) return;
         const auto bytes = emscripten::convertJSArrayToNumberVector<uint8_t>(data);
-        sp_terminal_write(term_, bytes.data(), bytes.size());
+        esc_terminal_write(term_, bytes.data(), bytes.size());
     }
 
     /* Direct heap path: caller writes into Module.HEAPU8 themselves and
@@ -92,34 +92,34 @@ public:
     void writeHeap(uintptr_t offset, size_t len) {
         if (!term_) return;
         const uint8_t* base = reinterpret_cast<const uint8_t*>(offset);
-        sp_terminal_write(term_, base, len);
+        esc_terminal_write(term_, base, len);
     }
 
     void resize(int32_t cols, int32_t rows) {
-        if (term_) sp_terminal_resize(term_, cols, rows);
+        if (term_) esc_terminal_resize(term_, cols, rows);
     }
 
-    void clear() { if (term_) sp_terminal_clear(term_); }
-    void reset() { if (term_) sp_terminal_reset(term_); }
+    void clear() { if (term_) esc_terminal_clear(term_); }
+    void reset() { if (term_) esc_terminal_reset(term_); }
 
-    void render() { if (term_) sp_terminal_render(term_); }
+    void render() { if (term_) esc_terminal_render(term_); }
 
     void setTime(float seconds) {
-        if (term_) sp_terminal_set_time(term_, seconds);
+        if (term_) esc_terminal_set_time(term_, seconds);
     }
 
-    int32_t cols() const { return term_ ? sp_terminal_cols(term_) : 0; }
-    int32_t rows() const { return term_ ? sp_terminal_rows(term_) : 0; }
+    int32_t cols() const { return term_ ? esc_terminal_cols(term_) : 0; }
+    int32_t rows() const { return term_ ? esc_terminal_rows(term_) : 0; }
 
     /* ---- Cursor ---- */
 
     void moveCursor(int32_t row, int32_t col) {
-        if (term_) sp_terminal_move_cursor(term_, row, col);
+        if (term_) esc_terminal_move_cursor(term_, row, col);
     }
 
     val getCursor() const {
         int32_t r = 0, c = 0;
-        if (term_) sp_terminal_get_cursor(term_, &r, &c);
+        if (term_) esc_terminal_get_cursor(term_, &r, &c);
         val out = val::object();
         out.set("row", r);
         out.set("col", c);
@@ -130,33 +130,33 @@ public:
 
     void selectionBegin(int32_t row, int32_t col, int32_t mode) {
         if (term_) {
-            sp_terminal_selection_begin(term_, row, col,
-                                        static_cast<sp_sel_mode>(mode));
+            esc_terminal_selection_begin(term_, row, col,
+                                        static_cast<esc_sel_mode>(mode));
         }
     }
     void selectionExtend(int32_t row, int32_t col) {
-        if (term_) sp_terminal_selection_extend(term_, row, col);
+        if (term_) esc_terminal_selection_extend(term_, row, col);
     }
     void selectionClear() {
-        if (term_) sp_terminal_selection_clear(term_);
+        if (term_) esc_terminal_selection_clear(term_);
     }
     std::string selectionText() const {
         if (!term_) return {};
-        char* raw = sp_terminal_selection_text(term_);
+        char* raw = esc_terminal_selection_text(term_);
         if (!raw) return {};
         std::string out(raw);
-        sp_string_free(raw);
+        esc_string_free(raw);
         return out;
     }
 
     /* ---- Input forwarding ---- */
 
     void sendKey(const std::string& utf8) {
-        if (term_) sp_terminal_send_key(term_, utf8.data(), utf8.size());
+        if (term_) esc_terminal_send_key(term_, utf8.data(), utf8.size());
     }
 
     void sendMouse(int32_t row, int32_t col, int32_t button, bool pressed) {
-        if (term_) sp_terminal_send_mouse(term_, row, col, button, pressed);
+        if (term_) esc_terminal_send_mouse(term_, row, col, button, pressed);
     }
 
     /* ---- Shader hot-swap ---- */
@@ -167,18 +167,18 @@ public:
          * The C side reads a NULL pointer as that signal, so map it here
          * rather than asking every caller to pass null/undefined. */
         const char* arg = glsl.empty() ? nullptr : glsl.c_str();
-        return sp_terminal_set_custom_shader(term_, arg);
+        return esc_terminal_set_custom_shader(term_, arg);
     }
 
 private:
-    sp_terminal* term_;
-    sp_renderer* renderer_;
+    esc_terminal* term_;
+    esc_renderer* renderer_;
 };
 
-/* sp_options has a NULL-defaulted const char* font_family and a
+/* esc_options has a NULL-defaulted const char* font_family and a
  * pointer+length palette pair. Embind value_object can't introspect raw
  * pointers, so we expose a flattened POD plus a small marshaller. */
-struct SpOptionsJS {
+struct EscOptionsJS {
     int32_t  cols             = 80;
     int32_t  rows             = 24;
     int32_t  scrollback_lines = 1000;
@@ -194,9 +194,9 @@ struct SpOptionsJS {
     std::string custom_shader_path; /* "" → none */
 };
 
-SpTerminalHandle* createTerminal(const SpOptionsJS& js) {
-    sp_options opts;
-    sp_options_default(&opts);
+EscTerminalHandle* createTerminal(const EscOptionsJS& js) {
+    esc_options opts;
+    esc_options_default(&opts);
     opts.cols              = js.cols;
     opts.rows              = js.rows;
     opts.scrollback_lines  = js.scrollback_lines;
@@ -213,51 +213,51 @@ SpTerminalHandle* createTerminal(const SpOptionsJS& js) {
                               ? nullptr : js.custom_shader_path.c_str();
     /* palette stays NULL → core uses built-in xterm 256-color. TS can
      * mutate the palette later via a dedicated API once we add one. */
-    return new SpTerminalHandle(opts);
+    return new EscTerminalHandle(opts);
 }
 
-void destroyTerminal(SpTerminalHandle* h) { delete h; }
+void destroyTerminal(EscTerminalHandle* h) { delete h; }
 
-std::string version() { return std::string(sp_version()); }
+std::string version() { return std::string(esc_version()); }
 
 } /* namespace */
 
-EMSCRIPTEN_BINDINGS(spiritty) {
-    value_object<SpOptionsJS>("SpOptions")
-        .field("cols",             &SpOptionsJS::cols)
-        .field("rows",             &SpOptionsJS::rows)
-        .field("scrollbackLines",  &SpOptionsJS::scrollback_lines)
-        .field("fontSize",         &SpOptionsJS::font_size)
-        .field("fontFamily",       &SpOptionsJS::font_family)
-        .field("colorFg",          &SpOptionsJS::color_fg)
-        .field("colorBg",          &SpOptionsJS::color_bg)
-        .field("colorCursor",      &SpOptionsJS::color_cursor)
-        .field("colorSelection",   &SpOptionsJS::color_selection)
-        .field("gpuAcceleration",  &SpOptionsJS::gpu_acceleration)
-        .field("cursorBlink",      &SpOptionsJS::cursor_blink)
-        .field("cursorStyle",      &SpOptionsJS::cursor_style)
-        .field("customShaderPath", &SpOptionsJS::custom_shader_path);
+EMSCRIPTEN_BINDINGS(escapade) {
+    value_object<EscOptionsJS>("EscOptions")
+        .field("cols",             &EscOptionsJS::cols)
+        .field("rows",             &EscOptionsJS::rows)
+        .field("scrollbackLines",  &EscOptionsJS::scrollback_lines)
+        .field("fontSize",         &EscOptionsJS::font_size)
+        .field("fontFamily",       &EscOptionsJS::font_family)
+        .field("colorFg",          &EscOptionsJS::color_fg)
+        .field("colorBg",          &EscOptionsJS::color_bg)
+        .field("colorCursor",      &EscOptionsJS::color_cursor)
+        .field("colorSelection",   &EscOptionsJS::color_selection)
+        .field("gpuAcceleration",  &EscOptionsJS::gpu_acceleration)
+        .field("cursorBlink",      &EscOptionsJS::cursor_blink)
+        .field("cursorStyle",      &EscOptionsJS::cursor_style)
+        .field("customShaderPath", &EscOptionsJS::custom_shader_path);
 
-    class_<SpTerminalHandle>("SpTerminal")
-        .function("valid",          &SpTerminalHandle::valid)
-        .function("write",          &SpTerminalHandle::write)
-        .function("writeHeap",      &SpTerminalHandle::writeHeap)
-        .function("resize",         &SpTerminalHandle::resize)
-        .function("clear",          &SpTerminalHandle::clear)
-        .function("reset",          &SpTerminalHandle::reset)
-        .function("render",         &SpTerminalHandle::render)
-        .function("setTime",        &SpTerminalHandle::setTime)
-        .function("cols",           &SpTerminalHandle::cols)
-        .function("rows",           &SpTerminalHandle::rows)
-        .function("moveCursor",     &SpTerminalHandle::moveCursor)
-        .function("getCursor",      &SpTerminalHandle::getCursor)
-        .function("selectionBegin", &SpTerminalHandle::selectionBegin)
-        .function("selectionExtend",&SpTerminalHandle::selectionExtend)
-        .function("selectionClear", &SpTerminalHandle::selectionClear)
-        .function("selectionText",  &SpTerminalHandle::selectionText)
-        .function("sendKey",        &SpTerminalHandle::sendKey)
-        .function("sendMouse",      &SpTerminalHandle::sendMouse)
-        .function("setCustomShader",&SpTerminalHandle::setCustomShader);
+    class_<EscTerminalHandle>("EscTerminal")
+        .function("valid",          &EscTerminalHandle::valid)
+        .function("write",          &EscTerminalHandle::write)
+        .function("writeHeap",      &EscTerminalHandle::writeHeap)
+        .function("resize",         &EscTerminalHandle::resize)
+        .function("clear",          &EscTerminalHandle::clear)
+        .function("reset",          &EscTerminalHandle::reset)
+        .function("render",         &EscTerminalHandle::render)
+        .function("setTime",        &EscTerminalHandle::setTime)
+        .function("cols",           &EscTerminalHandle::cols)
+        .function("rows",           &EscTerminalHandle::rows)
+        .function("moveCursor",     &EscTerminalHandle::moveCursor)
+        .function("getCursor",      &EscTerminalHandle::getCursor)
+        .function("selectionBegin", &EscTerminalHandle::selectionBegin)
+        .function("selectionExtend",&EscTerminalHandle::selectionExtend)
+        .function("selectionClear", &EscTerminalHandle::selectionClear)
+        .function("selectionText",  &EscTerminalHandle::selectionText)
+        .function("sendKey",        &EscTerminalHandle::sendKey)
+        .function("sendMouse",      &EscTerminalHandle::sendMouse)
+        .function("setCustomShader",&EscTerminalHandle::setCustomShader);
 
     function("createTerminal",  &createTerminal, emscripten::allow_raw_pointers());
     function("destroyTerminal", &destroyTerminal, emscripten::allow_raw_pointers());

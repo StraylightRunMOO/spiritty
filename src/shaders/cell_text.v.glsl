@@ -4,9 +4,9 @@
 // attributes carry glyph metrics, atlas position, and FG/BG colors.
 //
 // Atlas representation depends on specialization:
-//   SPIRITTY_USE_MSDF   - a_atlas_xy/wh point into an RGB MSDF atlas
+//   ESC_USE_MSDF   - a_atlas_xy/wh point into an RGB MSDF atlas
 //   (default)           - a_atlas_xy/wh point into an R8 raster mask
-//   SPIRITTY_HAS_COLOR_GLYPHS + a_flags bit 1 set - color emoji path
+//   ESC_HAS_COLOR_GLYPHS + a_flags bit 1 set - color emoji path
 
 layout(location = 0) in vec2 a_grid_pos;     // col, row
 layout(location = 1) in vec2 a_glyph_size;   // px (in cell coords)
@@ -41,7 +41,7 @@ void main() {
     v_fg = prepare_color(a_fg);
     v_bg = prepare_color(a_bg);
 
-#ifdef SPIRITTY_USE_LINEAR_BLENDING
+#ifdef ESC_USE_LINEAR_BLENDING
     if (G.min_contrast > 1.0 && (a_flags & 1u) == 0u) {
         v_fg = contrasted(G.min_contrast, v_fg, v_bg);
     }

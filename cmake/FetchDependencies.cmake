@@ -1,4 +1,4 @@
-# Spiritty external dependencies, all consumed via FetchContent.
+# ESCapade external dependencies, all consumed via FetchContent.
 # Pin to commit SHAs (not tags) so builds are reproducible.
 
 include(FetchContent)
@@ -68,6 +68,14 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
+# Wayland needs libxkbcommon-dev; some target distros (Jetson L4T) ship
+# Wayland headers without xkbcommon, which fails GLFW's configure. Pin
+# to X11 — works on every Linux desktop GLFW supports. Override on the
+# CLI with -DGLFW_BUILD_WAYLAND=ON if your environment has xkbcommon.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_X11     ON  CACHE BOOL "" FORCE)
+endif()
 FetchContent_Declare(
     glfw
     GIT_REPOSITORY https://github.com/glfw/glfw.git
@@ -78,7 +86,7 @@ FetchContent_Declare(
 # ghostty-shaders — runtime-loadable Ghostty-style fragment shaders.
 # License unverified upstream; we vendor sources read-only and never
 # modify them. If license is non-permissive we can swap to download-on-
-# demand without touching the Spiritty core.
+# demand without touching the ESCapade core.
 # ---------------------------------------------------------------------------
 FetchContent_Declare(
     ghostty_shaders
@@ -104,25 +112,25 @@ foreach(_dep IN ITEMS halyard memento telnetty)
     endif()
 endforeach()
 
-add_library(spiritty_halyard INTERFACE)
-target_include_directories(spiritty_halyard INTERFACE
+add_library(escapade_halyard INTERFACE)
+target_include_directories(escapade_halyard INTERFACE
     "${halyard_SOURCE_DIR}/include"
 )
 
-add_library(spiritty_memento INTERFACE)
-target_include_directories(spiritty_memento INTERFACE
+add_library(escapade_memento INTERFACE)
+target_include_directories(escapade_memento INTERFACE
     "${memento_SOURCE_DIR}/include"
 )
 
-add_library(spiritty_telnetty INTERFACE)
-target_include_directories(spiritty_telnetty INTERFACE
+add_library(escapade_telnetty INTERFACE)
+target_include_directories(escapade_telnetty INTERFACE
     "${telnetty_SOURCE_DIR}/include"
 )
 
 # ---------------------------------------------------------------------------
 # Optional deps — only fetched when their feature is enabled.
 # ---------------------------------------------------------------------------
-if(SPIRITTY_BUILD_IMGUI_DEMO)
+if(ESC_BUILD_IMGUI_DEMO)
     FetchContent_MakeAvailable(glfw)
     # ImGui has no upstream CMakeLists; just populate and let the demo
     # compile the sources directly.
@@ -130,32 +138,32 @@ if(SPIRITTY_BUILD_IMGUI_DEMO)
     if(NOT imgui_POPULATED)
         FetchContent_Populate(imgui)
     endif()
-    set(SPIRITTY_IMGUI_SOURCE_DIR "${imgui_SOURCE_DIR}" CACHE INTERNAL "")
+    set(ESC_IMGUI_SOURCE_DIR "${imgui_SOURCE_DIR}" CACHE INTERNAL "")
 
-    # suspenders.h is Linux-only and gated by SPIRITTY_USE_SUSPENDERS. We
+    # suspenders.h is Linux-only and gated by ESC_USE_SUSPENDERS. We
     # populate without MakeAvailable for the same reason as halyard/memento:
     # its CMakeLists pulls examples/tests we don't want.
-    if(SPIRITTY_USE_SUSPENDERS)
+    if(ESC_USE_SUSPENDERS)
         FetchContent_GetProperties(suspenders)
         if(NOT suspenders_POPULATED)
             FetchContent_Populate(suspenders)
         endif()
-        add_library(spiritty_suspenders INTERFACE)
-        target_include_directories(spiritty_suspenders INTERFACE
+        add_library(escapade_suspenders INTERFACE)
+        target_include_directories(escapade_suspenders INTERFACE
             "${suspenders_SOURCE_DIR}/include"
         )
         # liburing is a hard requirement on Linux; surface a clear error
         # rather than failing deep inside the demo build.
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing>=2.0)
-        target_link_libraries(spiritty_suspenders INTERFACE PkgConfig::URING)
+        target_link_libraries(escapade_suspenders INTERFACE PkgConfig::URING)
     endif()
 endif()
 
-if(SPIRITTY_FETCH_SHADERS)
+if(ESC_FETCH_SHADERS)
     FetchContent_GetProperties(ghostty_shaders)
     if(NOT ghostty_shaders_POPULATED)
         FetchContent_Populate(ghostty_shaders)
     endif()
-    set(SPIRITTY_GHOSTTY_SHADERS_DIR "${ghostty_shaders_SOURCE_DIR}" CACHE INTERNAL "")
+    set(ESC_GHOSTTY_SHADERS_DIR "${ghostty_shaders_SOURCE_DIR}" CACHE INTERNAL "")
 endif()

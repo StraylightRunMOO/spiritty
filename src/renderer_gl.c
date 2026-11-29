@@ -14,11 +14,12 @@
  *     a follow-up commit. The vtable contract is honored regardless.
  */
 
-#define SPIRITTY_BUILDING 1
+#define ESC_BUILDING 1
 
-#include "spiritty/spiritty_renderer.h"
+#include "escapade/escapade_renderer.h"
 #include "internal.h"
 #include "shaders_embed.h"
+#include "builtin_font.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -76,6 +77,8 @@ typedef ptrdiff_t     GLsizeiptr;
 #define GL_COMPILE_STATUS         0x8B81
 #define GL_LINK_STATUS            0x8B82
 #define GL_INFO_LOG_LENGTH        0x8B84
+#define GL_UNPACK_ALIGNMENT       0x0CF5
+#define GL_UNSIGNED_INT           0x1405
 
 /* ---- Function pointer table ----------------------------------------- */
 
@@ -137,6 +140,8 @@ typedef void          (*PFN_glBindTexture)(GLenum, GLuint);
 typedef void          (*PFN_glActiveTexture)(GLenum);
 typedef void          (*PFN_glTexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
 typedef void          (*PFN_glTexParameteri)(GLenum, GLenum, GLint);
+typedef void          (*PFN_glPixelStorei)(GLenum, GLint);
+typedef void          (*PFN_glVertexAttribIPointer)(GLuint, GLint, GLenum, GLsizei, const void*);
 
 typedef GLenum        (*PFN_glGetError)(void);
 
@@ -192,13 +197,15 @@ typedef struct {
     PFN_glActiveTexture          ActiveTexture;
     PFN_glTexImage2D             TexImage2D;
     PFN_glTexParameteri          TexParameteri;
+    PFN_glPixelStorei            PixelStorei;
+    PFN_glVertexAttribIPointer   VertexAttribIPointer;
     PFN_glGetError               GetError;
-} sp_gl_api;
+} esc_gl_api;
 
 #define GL_LOAD(api, loader, name) \
     do { (api)->name = (PFN_gl##name)loader("gl" #name); } while (0)
 
-static bool sp_gl_load(sp_gl_api* api, void* (*loader)(const char*)) {
+static bool esc_gl_load(esc_gl_api* api, void* (*loader)(const char*)) {
     if (!loader) return false;
     GL_LOAD(api, loader, Clear);
     GL_LOAD(api, loader, ClearColor);
@@ -251,6 +258,8 @@ static bool sp_gl_load(sp_gl_api* api, void* (*loader)(const char*)) {
     GL_LOAD(api, loader, ActiveTexture);
     GL_LOAD(api, loader, TexImage2D);
     GL_LOAD(api, loader, TexParameteri);
+    GL_LOAD(api, loader, PixelStorei);
+    GL_LOAD(api, loader, VertexAttribIPointer);
     GL_LOAD(api, loader, GetError);
 
     /* The handful we actually depend on for first-frame draw must resolve. */
@@ -277,19 +286,33 @@ typedef struct {
     float pad_a;
     float pad_b;
     float pad_c;
-} sp_gl_globals;
+} esc_gl_globals;
 
 /* Per-instance vertex layout for cell_bg. Matches cell_bg.v.glsl. */
 typedef struct {
     float grid_x, grid_y;
     float r, g, b, a;
-} sp_gl_bg_inst;
+} esc_gl_bg_inst;
+
+/* Per-instance vertex layout for cell_text. Matches cell_text.v.glsl
+ * attribute order exactly (locations 0..7); std140 not in play here, this
+ * is just packed vertex data. */
+typedef struct {
+    float    grid_x, grid_y;        /* loc 0: a_grid_pos       */
+    float    glyph_w, glyph_h;      /* loc 1: a_glyph_size     */
+    float    bearing_x, bearing_y;  /* loc 2: a_glyph_bearing  */
+    float    atlas_x, atlas_y;      /* loc 3: a_atlas_xy       */
+    float    atlas_w, atlas_h;      /* loc 4: a_atlas_wh       */
+    float    fg_r, fg_g, fg_b, fg_a; /* loc 5: a_fg            */
+    float    bg_r, bg_g, bg_b, bg_a; /* loc 6: a_bg            */
+    uint32_t flags;                 /* loc 7: a_flags          */
+} esc_gl_text_inst;
 
 /* ---- Backend state -------------------------------------------------- */
 
 typedef struct {
-    sp_gl_api        gl;
-    sp_renderer_opts opts;
+    esc_gl_api        gl;
+    esc_renderer_opts opts;
     int32_t          fb_w, fb_h;
 
     bool             initialized;
@@ -297,6 +320,7 @@ typedef struct {
 
     /* Programs */
     GLuint           prog_cell_bg;
+    GLuint           prog_cell_text;
     GLuint           prog_post;
 
     /* Geometry */
@@ -304,7 +328,18 @@ typedef struct {
     GLuint           vbo_cell_bg;
     size_t           vbo_cell_bg_capacity;  /* bytes */
 
+    GLuint           vao_cell_text;
+    GLuint           vbo_cell_text;
+    size_t           vbo_cell_text_capacity; /* bytes */
+
     GLuint           vao_post;              /* empty VAO; verts hardcoded */
+
+    /* Builtin glyph atlas (R8). One row of (1 + 95) cells: column 0 holds
+     * the fallback glyph (hollow box), columns 1..95 hold ASCII 32..126. */
+    GLuint           tex_atlas;
+    int32_t          atlas_w_px;
+    int32_t          atlas_h_px;
+    GLint            text_loc_atlas_size; /* uniform "u_atlas_size_px" */
 
     /* Globals UBO */
     GLuint           ubo_globals;
@@ -316,11 +351,11 @@ typedef struct {
 
     /* Custom post-process shader (replaces prog_post when set). */
     char*            custom_post_src;
-} sp_renderer_gl;
+} esc_renderer_gl;
 
 /* ---- GLSL preamble assembly ----------------------------------------- */
 
-static char* sp_strdup_(const char* s) {
+static char* esc_strdup_(const char* s) {
     if (!s) return NULL;
     size_t n = strlen(s);
     char* p = (char*)malloc(n + 1);
@@ -330,31 +365,31 @@ static char* sp_strdup_(const char* s) {
 }
 
 /* Assemble: #version + specialization defines + common.glsl + body. */
-static char* sp_gl_assemble_source(const sp_renderer_gl* g, const char* body, bool include_common) {
+static char* esc_gl_assemble_source(const esc_renderer_gl* g, const char* body, bool include_common) {
     /* Worst-case bound: header + common + body + slack. */
-    size_t cap = 4096 + strlen(body) + (include_common ? strlen(sp_shader_common) : 0);
+    size_t cap = 4096 + strlen(body) + (include_common ? strlen(esc_shader_common) : 0);
     char* buf = (char*)malloc(cap);
     if (!buf) return NULL;
     int n = 0;
     n += snprintf(buf + n, cap - n, "#version 330 core\n");
     if (g->opts.use_linear_blending)
-        n += snprintf(buf + n, cap - n, "#define SPIRITTY_USE_LINEAR_BLENDING 1\n");
+        n += snprintf(buf + n, cap - n, "#define ESC_USE_LINEAR_BLENDING 1\n");
     if (g->opts.use_linear_correction)
-        n += snprintf(buf + n, cap - n, "#define SPIRITTY_USE_LINEAR_CORRECTION 1\n");
+        n += snprintf(buf + n, cap - n, "#define ESC_USE_LINEAR_CORRECTION 1\n");
     if (g->opts.use_display_p3)
-        n += snprintf(buf + n, cap - n, "#define SPIRITTY_USE_DISPLAY_P3 1\n");
+        n += snprintf(buf + n, cap - n, "#define ESC_USE_DISPLAY_P3 1\n");
     if (g->opts.use_msdf)
-        n += snprintf(buf + n, cap - n, "#define SPIRITTY_USE_MSDF 1\n");
+        n += snprintf(buf + n, cap - n, "#define ESC_USE_MSDF 1\n");
     if (g->opts.has_color_glyphs)
-        n += snprintf(buf + n, cap - n, "#define SPIRITTY_HAS_COLOR_GLYPHS 1\n");
+        n += snprintf(buf + n, cap - n, "#define ESC_HAS_COLOR_GLYPHS 1\n");
     if (include_common)
-        n += snprintf(buf + n, cap - n, "%s\n", sp_shader_common);
+        n += snprintf(buf + n, cap - n, "%s\n", esc_shader_common);
     n += snprintf(buf + n, cap - n, "%s\n", body);
     (void)n;
     return buf;
 }
 
-static GLuint sp_gl_compile(const sp_gl_api* gl, GLenum stage, const char* src) {
+static GLuint esc_gl_compile(const esc_gl_api* gl, GLenum stage, const char* src) {
     GLuint sh = gl->CreateShader(stage);
     if (!sh) return 0;
     const GLchar* p = (const GLchar*)src;
@@ -365,7 +400,7 @@ static GLuint sp_gl_compile(const sp_gl_api* gl, GLenum stage, const char* src) 
     if (!ok) {
         char log[1024]; GLsizei n = 0;
         gl->GetShaderInfoLog(sh, sizeof log, &n, log);
-        fprintf(stderr, "spiritty[gl]: shader compile failed (stage=0x%x):\n%.*s\nsource:\n%s\n",
+        fprintf(stderr, "escapade[gl]: shader compile failed (stage=0x%x):\n%.*s\nsource:\n%s\n",
                 stage, (int)n, log, src);
         gl->DeleteShader(sh);
         return 0;
@@ -373,7 +408,7 @@ static GLuint sp_gl_compile(const sp_gl_api* gl, GLenum stage, const char* src) 
     return sh;
 }
 
-static GLuint sp_gl_link(const sp_gl_api* gl, GLuint vs, GLuint fs) {
+static GLuint esc_gl_link(const esc_gl_api* gl, GLuint vs, GLuint fs) {
     GLuint prog = gl->CreateProgram();
     if (!prog) return 0;
     gl->AttachShader(prog, vs);
@@ -384,28 +419,28 @@ static GLuint sp_gl_link(const sp_gl_api* gl, GLuint vs, GLuint fs) {
     if (!ok) {
         char log[1024]; GLsizei n = 0;
         gl->GetProgramInfoLog(prog, sizeof log, &n, log);
-        fprintf(stderr, "spiritty[gl]: program link failed:\n%.*s\n", (int)n, log);
+        fprintf(stderr, "escapade[gl]: program link failed:\n%.*s\n", (int)n, log);
         gl->DeleteProgram(prog);
         return 0;
     }
     return prog;
 }
 
-static GLuint sp_gl_build_program(sp_renderer_gl* g,
+static GLuint esc_gl_build_program(esc_renderer_gl* g,
                                    const char* vsrc, const char* fsrc,
                                    bool include_common) {
-    char* vfull = sp_gl_assemble_source(g, vsrc, include_common);
-    char* ffull = sp_gl_assemble_source(g, fsrc, include_common);
+    char* vfull = esc_gl_assemble_source(g, vsrc, include_common);
+    char* ffull = esc_gl_assemble_source(g, fsrc, include_common);
     if (!vfull || !ffull) { free(vfull); free(ffull); return 0; }
-    GLuint vs = sp_gl_compile(&g->gl, GL_VERTEX_SHADER, vfull);
-    GLuint fs = sp_gl_compile(&g->gl, GL_FRAGMENT_SHADER, ffull);
+    GLuint vs = esc_gl_compile(&g->gl, GL_VERTEX_SHADER, vfull);
+    GLuint fs = esc_gl_compile(&g->gl, GL_FRAGMENT_SHADER, ffull);
     free(vfull); free(ffull);
     if (!vs || !fs) {
         if (vs) g->gl.DeleteShader(vs);
         if (fs) g->gl.DeleteShader(fs);
         return 0;
     }
-    GLuint prog = sp_gl_link(&g->gl, vs, fs);
+    GLuint prog = esc_gl_link(&g->gl, vs, fs);
     g->gl.DeleteShader(vs);
     g->gl.DeleteShader(fs);
     if (!prog) return 0;
@@ -418,7 +453,7 @@ static GLuint sp_gl_build_program(sp_renderer_gl* g,
 
 /* ---- Projection matrix --------------------------------------------- */
 
-static void sp_ortho2d(float* m, float w, float h) {
+static void esc_ortho2d(float* m, float w, float h) {
     /* Top-left origin, +Y down. Maps (0,0)..(w,h) -> NDC (-1,1)..(1,-1). */
     memset(m, 0, sizeof(float) * 16);
     m[0]  =  2.0f / w;
@@ -431,7 +466,7 @@ static void sp_ortho2d(float* m, float w, float h) {
 
 /* ---- FBO management ------------------------------------------------ */
 
-static void sp_gl_destroy_scene_fbo(sp_renderer_gl* g) {
+static void esc_gl_destroy_scene_fbo(esc_renderer_gl* g) {
     if (g->fbo_scene) g->gl.DeleteFramebuffers(1, &g->fbo_scene);
     if (g->tex_scene) g->gl.DeleteTextures(1, &g->tex_scene);
     g->fbo_scene = 0;
@@ -439,9 +474,9 @@ static void sp_gl_destroy_scene_fbo(sp_renderer_gl* g) {
     g->tex_scene_w = g->tex_scene_h = 0;
 }
 
-static bool sp_gl_ensure_scene_fbo(sp_renderer_gl* g, int32_t w, int32_t h) {
+static bool esc_gl_ensure_scene_fbo(esc_renderer_gl* g, int32_t w, int32_t h) {
     if (g->fbo_scene && g->tex_scene_w == w && g->tex_scene_h == h) return true;
-    sp_gl_destroy_scene_fbo(g);
+    esc_gl_destroy_scene_fbo(g);
     if (w <= 0 || h <= 0) return false;
 
     g->gl.GenTextures(1, &g->tex_scene);
@@ -459,8 +494,8 @@ static bool sp_gl_ensure_scene_fbo(sp_renderer_gl* g, int32_t w, int32_t h) {
     GLenum status = g->gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
     g->gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "spiritty[gl]: FBO incomplete (status=0x%x)\n", status);
-        sp_gl_destroy_scene_fbo(g);
+        fprintf(stderr, "escapade[gl]: FBO incomplete (status=0x%x)\n", status);
+        esc_gl_destroy_scene_fbo(g);
         return false;
     }
     g->tex_scene_w = w;
@@ -470,42 +505,173 @@ static bool sp_gl_ensure_scene_fbo(sp_renderer_gl* g, int32_t w, int32_t h) {
 
 /* ---- Cell BG geometry --------------------------------------------- */
 
-static void sp_gl_init_cell_bg_geom(sp_renderer_gl* g) {
+static void esc_gl_init_cell_bg_geom(esc_renderer_gl* g) {
     g->gl.GenVertexArrays(1, &g->vao_cell_bg);
     g->gl.GenBuffers(1, &g->vbo_cell_bg);
     g->gl.BindVertexArray(g->vao_cell_bg);
     g->gl.BindBuffer(GL_ARRAY_BUFFER, g->vbo_cell_bg);
     /* Per-instance attribs: location 0 = grid_pos (vec2), 1 = color (vec4). */
     g->gl.EnableVertexAttribArray(0);
-    g->gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(sp_gl_bg_inst),
-                              (const void*)offsetof(sp_gl_bg_inst, grid_x));
+    g->gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(esc_gl_bg_inst),
+                              (const void*)offsetof(esc_gl_bg_inst, grid_x));
     g->gl.VertexAttribDivisor(0, 1);
     g->gl.EnableVertexAttribArray(1);
-    g->gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(sp_gl_bg_inst),
-                              (const void*)offsetof(sp_gl_bg_inst, r));
+    g->gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(esc_gl_bg_inst),
+                              (const void*)offsetof(esc_gl_bg_inst, r));
     g->gl.VertexAttribDivisor(1, 1);
     g->gl.BindVertexArray(0);
 }
 
 /* Convert 0xRRGGBBAA -> floats. */
-static void sp_color_unpack(uint32_t c, float out[4]) {
+static void esc_color_unpack(uint32_t c, float out[4]) {
     out[0] = ((c >> 24) & 0xFF) / 255.0f;
     out[1] = ((c >> 16) & 0xFF) / 255.0f;
     out[2] = ((c >>  8) & 0xFF) / 255.0f;
     out[3] = ((c      ) & 0xFF) / 255.0f;
 }
 
-/* Build instance buffer from a cell batch. Returns instance count. */
-static size_t sp_gl_pack_bg_instances(const sp_cell_batch* batch,
-                                      uint32_t default_bg,
-                                      sp_gl_bg_inst* out) {
+/* ---- Text pass: builtin atlas + geometry + draw -------------------- */
+
+/* Build a (96 cells * 8 px) wide x 16 px tall R8 atlas from the embedded
+ * VGA bitmap font. Column 0 is the fallback glyph; columns 1..95 are
+ * ASCII 32..126 in order. Bit 7 of each row byte is the leftmost pixel. */
+static bool esc_gl_init_text_atlas(esc_renderer_gl* g) {
+    const int cols  = 1 + ESC_BUILTIN_FONT_GLYPH_COUNT;
+    const int cellw = ESC_BUILTIN_FONT_CELL_W;
+    const int cellh = ESC_BUILTIN_FONT_CELL_H;
+    const int W     = cols * cellw;
+    const int H     = cellh;
+
+    uint8_t* px = (uint8_t*)calloc((size_t)W * (size_t)H, 1);
+    if (!px) return false;
+
+    /* Splat one glyph's 16 rows into atlas region [col_x .. col_x+8]. */
+    #define ESC_BUILTIN_BLIT(col_x, glyph_bytes) do {                  \
+        for (int y = 0; y < cellh; ++y) {                             \
+            uint8_t row = (glyph_bytes)[y];                           \
+            uint8_t* dst = px + (size_t)y * (size_t)W + (size_t)(col_x); \
+            for (int x = 0; x < cellw; ++x)                           \
+                dst[x] = (row & (uint8_t)(0x80u >> x)) ? 0xFF : 0x00; \
+        }                                                             \
+    } while (0)
+
+    ESC_BUILTIN_BLIT(0, esc_builtin_font_fallback);
+    for (int i = 0; i < ESC_BUILTIN_FONT_GLYPH_COUNT; ++i) {
+        ESC_BUILTIN_BLIT((i + 1) * cellw, esc_builtin_font_8x16[i]);
+    }
+    #undef ESC_BUILTIN_BLIT
+
+    g->atlas_w_px = W;
+    g->atlas_h_px = H;
+
+    g->gl.GenTextures(1, &g->tex_atlas);
+    g->gl.BindTexture(GL_TEXTURE_2D, g->tex_atlas);
+    /* Atlas rows aren't 4-byte aligned; we ship single-byte rows. */
+    g->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    g->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_R8, W, H, 0, GL_RED, GL_UNSIGNED_BYTE, px);
+    g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    g->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    g->gl.BindTexture(GL_TEXTURE_2D, 0);
+
+    free(px);
+    return true;
+}
+
+/* Set up VAO/VBO for the per-instance text attributes (matches the layout
+ * declared in cell_text.v.glsl). Stride covers the whole esc_gl_text_inst
+ * struct; each attribute is fed once per instance. */
+static void esc_gl_init_cell_text_geom(esc_renderer_gl* g) {
+    g->gl.GenVertexArrays(1, &g->vao_cell_text);
+    g->gl.GenBuffers(1, &g->vbo_cell_text);
+    g->gl.BindVertexArray(g->vao_cell_text);
+    g->gl.BindBuffer(GL_ARRAY_BUFFER, g->vbo_cell_text);
+
+    const GLsizei stride = (GLsizei)sizeof(esc_gl_text_inst);
+
+    #define ESC_TXATTR_F(loc, n, field) do {                                \
+        g->gl.EnableVertexAttribArray((GLuint)(loc));                      \
+        g->gl.VertexAttribPointer((GLuint)(loc), (n), GL_FLOAT, GL_FALSE,  \
+            stride, (const void*)offsetof(esc_gl_text_inst, field));        \
+        g->gl.VertexAttribDivisor((GLuint)(loc), 1);                       \
+    } while (0)
+
+    ESC_TXATTR_F(0, 2, grid_x);
+    ESC_TXATTR_F(1, 2, glyph_w);
+    ESC_TXATTR_F(2, 2, bearing_x);
+    ESC_TXATTR_F(3, 2, atlas_x);
+    ESC_TXATTR_F(4, 2, atlas_w);
+    ESC_TXATTR_F(5, 4, fg_r);
+    ESC_TXATTR_F(6, 4, bg_r);
+    #undef ESC_TXATTR_F
+
+    /* Integer attribute path for a_flags. */
+    g->gl.EnableVertexAttribArray(7);
+    g->gl.VertexAttribIPointer(7, 1, GL_UNSIGNED_INT, stride,
+                               (const void*)offsetof(esc_gl_text_inst, flags));
+    g->gl.VertexAttribDivisor(7, 1);
+
+    g->gl.BindVertexArray(0);
+}
+
+/* Pack one text instance per cell whose codepoint is renderable. Returns
+ * the instance count. Codepoints in [32, 126] map straight into the atlas;
+ * everything else falls through to the fallback glyph at column 0 (or is
+ * skipped when codepoint == 0 / space, which is just blank). */
+static size_t esc_gl_pack_text_instances(const esc_renderer_gl* g,
+                                        const esc_cell_batch* batch,
+                                        esc_gl_text_inst* out) {
+    const int cellw = ESC_BUILTIN_FONT_CELL_W;
+    const int cellh = ESC_BUILTIN_FONT_CELL_H;
+
     size_t n = 0;
     for (int32_t r = 0; r < batch->rows; ++r) {
         for (int32_t c = 0; c < batch->cols; ++c) {
-            const sp_cell* cell = &batch->cells[(size_t)r * (size_t)batch->cols + (size_t)c];
+            const esc_cell* cell = &batch->cells[(size_t)r * (size_t)batch->cols + (size_t)c];
+            uint32_t cp = cell->codepoint;
+            if (cp == 0 || cp == ' ') continue;
+
+            int atlas_col;
+            if (cp >= (uint32_t)ESC_BUILTIN_FONT_FIRST_CP &&
+                cp <= (uint32_t)ESC_BUILTIN_FONT_LAST_CP) {
+                atlas_col = 1 + (int)(cp - (uint32_t)ESC_BUILTIN_FONT_FIRST_CP);
+            } else {
+                atlas_col = 0;  /* fallback hollow box */
+            }
+
+            esc_gl_text_inst* inst = &out[n++];
+            inst->grid_x   = (float)c;
+            inst->grid_y   = (float)r;
+            inst->glyph_w  = (float)cellw;
+            inst->glyph_h  = (float)cellh;
+            inst->bearing_x = 0.0f;
+            inst->bearing_y = 0.0f;
+            inst->atlas_x  = (float)(atlas_col * cellw);
+            inst->atlas_y  = 0.0f;
+            inst->atlas_w  = (float)cellw;
+            inst->atlas_h  = (float)cellh;
+            esc_color_unpack(cell->attrs.fg, &inst->fg_r);
+            esc_color_unpack(cell->attrs.bg, &inst->bg_r);
+            inst->flags    = 0;
+        }
+    }
+    (void)g;
+    return n;
+}
+
+/* Build instance buffer from a cell batch. Returns instance count. */
+static size_t esc_gl_pack_bg_instances(const esc_cell_batch* batch,
+                                      uint32_t default_bg,
+                                      esc_gl_bg_inst* out) {
+    size_t n = 0;
+    for (int32_t r = 0; r < batch->rows; ++r) {
+        for (int32_t c = 0; c < batch->cols; ++c) {
+            const esc_cell* cell = &batch->cells[(size_t)r * (size_t)batch->cols + (size_t)c];
             uint32_t bg = cell->attrs.bg;
             if (bg == default_bg) continue;
-            sp_color_unpack(bg, &out[n].r);
+            esc_color_unpack(bg, &out[n].r);
             out[n].grid_x = (float)c;
             out[n].grid_y = (float)r;
             ++n;
@@ -516,8 +682,8 @@ static size_t sp_gl_pack_bg_instances(const sp_cell_batch* batch,
 
 /* ---- vtable --------------------------------------------------------- */
 
-static bool gl_init(void* self, const sp_renderer_opts* opts) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+static bool gl_init(void* self, const esc_renderer_opts* opts) {
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     if (!opts) return false;
     g->opts = *opts;
     if (g->opts.cell_width_px  <= 0.0f) g->opts.cell_width_px  = 8.0f;
@@ -525,29 +691,46 @@ static bool gl_init(void* self, const sp_renderer_opts* opts) {
     g->fb_w = opts->framebuffer_width;
     g->fb_h = opts->framebuffer_height;
 
-    if (!sp_gl_load(&g->gl, opts->gl_loader)) {
-        fprintf(stderr, "spiritty[gl]: failed to load GL functions\n");
+    if (!esc_gl_load(&g->gl, opts->gl_loader)) {
+        fprintf(stderr, "escapade[gl]: failed to load GL functions\n");
         return false;
     }
 
     /* Compile programs. */
-    g->prog_cell_bg = sp_gl_build_program(g, sp_shader_cell_bg_v, sp_shader_cell_bg_f, true);
+    g->prog_cell_bg = esc_gl_build_program(g, esc_shader_cell_bg_v, esc_shader_cell_bg_f, true);
     if (!g->prog_cell_bg) return false;
-    g->prog_post    = sp_gl_build_program(g, sp_shader_post_v,    sp_shader_post_f,    false);
+    g->prog_cell_text = esc_gl_build_program(g, esc_shader_cell_text_v, esc_shader_cell_text_f, true);
+    if (!g->prog_cell_text) return false;
+    g->prog_post    = esc_gl_build_program(g, esc_shader_post_v,    esc_shader_post_f,    false);
     if (!g->prog_post) return false;
 
     /* Geometry. */
-    sp_gl_init_cell_bg_geom(g);
+    esc_gl_init_cell_bg_geom(g);
+    esc_gl_init_cell_text_geom(g);
     g->gl.GenVertexArrays(1, &g->vao_post);
+
+    /* Builtin glyph atlas. */
+    if (!esc_gl_init_text_atlas(g)) return false;
+
+    /* Bind atlas sampler + cache uniform location. */
+    g->gl.UseProgram(g->prog_cell_text);
+    GLint loc_atlas = g->gl.GetUniformLocation(g->prog_cell_text, "u_atlas");
+    if (loc_atlas >= 0) g->gl.Uniform1i(loc_atlas, 0);
+    g->text_loc_atlas_size = g->gl.GetUniformLocation(g->prog_cell_text, "u_atlas_size_px");
+    if (g->text_loc_atlas_size >= 0) {
+        g->gl.Uniform2f(g->text_loc_atlas_size,
+                        (float)g->atlas_w_px, (float)g->atlas_h_px);
+    }
+    g->gl.UseProgram(0);
 
     /* Globals UBO. */
     g->gl.GenBuffers(1, &g->ubo_globals);
     g->gl.BindBuffer(GL_UNIFORM_BUFFER, g->ubo_globals);
-    g->gl.BufferData(GL_UNIFORM_BUFFER, sizeof(sp_gl_globals), NULL, GL_DYNAMIC_DRAW);
+    g->gl.BufferData(GL_UNIFORM_BUFFER, sizeof(esc_gl_globals), NULL, GL_DYNAMIC_DRAW);
     g->gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, g->ubo_globals);
 
     /* Scene FBO. */
-    if (!sp_gl_ensure_scene_fbo(g, g->fb_w, g->fb_h)) return false;
+    if (!esc_gl_ensure_scene_fbo(g, g->fb_w, g->fb_h)) return false;
 
     /* Bind iChannel0 sampler in post program to texture unit 0. */
     g->gl.UseProgram(g->prog_post);
@@ -560,28 +743,32 @@ static bool gl_init(void* self, const sp_renderer_opts* opts) {
 }
 
 static void gl_shutdown(void* self) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     if (!g->initialized) return;
-    if (g->prog_cell_bg) g->gl.DeleteProgram(g->prog_cell_bg);
-    if (g->prog_post)    g->gl.DeleteProgram(g->prog_post);
-    if (g->vbo_cell_bg)  g->gl.DeleteBuffers(1, &g->vbo_cell_bg);
-    if (g->vao_cell_bg)  g->gl.DeleteVertexArrays(1, &g->vao_cell_bg);
-    if (g->vao_post)     g->gl.DeleteVertexArrays(1, &g->vao_post);
-    if (g->ubo_globals)  g->gl.DeleteBuffers(1, &g->ubo_globals);
-    sp_gl_destroy_scene_fbo(g);
+    if (g->prog_cell_bg)   g->gl.DeleteProgram(g->prog_cell_bg);
+    if (g->prog_cell_text) g->gl.DeleteProgram(g->prog_cell_text);
+    if (g->prog_post)      g->gl.DeleteProgram(g->prog_post);
+    if (g->vbo_cell_bg)    g->gl.DeleteBuffers(1, &g->vbo_cell_bg);
+    if (g->vao_cell_bg)    g->gl.DeleteVertexArrays(1, &g->vao_cell_bg);
+    if (g->vbo_cell_text)  g->gl.DeleteBuffers(1, &g->vbo_cell_text);
+    if (g->vao_cell_text)  g->gl.DeleteVertexArrays(1, &g->vao_cell_text);
+    if (g->vao_post)       g->gl.DeleteVertexArrays(1, &g->vao_post);
+    if (g->ubo_globals)    g->gl.DeleteBuffers(1, &g->ubo_globals);
+    if (g->tex_atlas)      g->gl.DeleteTextures(1, &g->tex_atlas);
+    esc_gl_destroy_scene_fbo(g);
     free(g->custom_post_src);
     memset(g, 0, sizeof(*g));
 }
 
 static void gl_resize(void* self, int32_t fb_w, int32_t fb_h) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     g->fb_w = fb_w;
     g->fb_h = fb_h;
-    sp_gl_ensure_scene_fbo(g, fb_w, fb_h);
+    esc_gl_ensure_scene_fbo(g, fb_w, fb_h);
 }
 
 static void gl_begin_frame(void* self) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     g->in_frame = true;
     g->gl.BindFramebuffer(GL_FRAMEBUFFER, g->fbo_scene);
     g->gl.Viewport(0, 0, g->fb_w, g->fb_h);
@@ -591,14 +778,14 @@ static void gl_begin_frame(void* self) {
     g->gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-static void gl_draw_cells(void* self, const sp_cell_batch* batch) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+static void gl_draw_cells(void* self, const esc_cell_batch* batch) {
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     if (!g->in_frame || !batch || batch->cell_count == 0) return;
 
     /* Upload globals. */
-    sp_gl_globals globals;
+    esc_gl_globals globals;
     memset(&globals, 0, sizeof globals);
-    sp_ortho2d(globals.projection, (float)g->fb_w, (float)g->fb_h);
+    esc_ortho2d(globals.projection, (float)g->fb_w, (float)g->fb_h);
     globals.screen_size_px[0] = (float)g->fb_w;
     globals.screen_size_px[1] = (float)g->fb_h;
     globals.cell_size_px[0]   = g->opts.cell_width_px;
@@ -615,11 +802,11 @@ static void gl_draw_cells(void* self, const sp_cell_batch* batch) {
     g->gl.BufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(globals), &globals);
 
     /* Pack BG instances. */
-    sp_gl_bg_inst* inst = (sp_gl_bg_inst*)malloc(batch->cell_count * sizeof(sp_gl_bg_inst));
+    esc_gl_bg_inst* inst = (esc_gl_bg_inst*)malloc(batch->cell_count * sizeof(esc_gl_bg_inst));
     if (!inst) return;
-    size_t n = sp_gl_pack_bg_instances(batch, /*default_bg=*/0x000000FFu, inst);
+    size_t n = esc_gl_pack_bg_instances(batch, /*default_bg=*/0x000000FFu, inst);
     if (n > 0) {
-        size_t bytes = n * sizeof(sp_gl_bg_inst);
+        size_t bytes = n * sizeof(esc_gl_bg_inst);
         g->gl.BindBuffer(GL_ARRAY_BUFFER, g->vbo_cell_bg);
         if (bytes > g->vbo_cell_bg_capacity) {
             g->gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, inst, GL_DYNAMIC_DRAW);
@@ -634,10 +821,37 @@ static void gl_draw_cells(void* self, const sp_cell_batch* batch) {
         g->gl.UseProgram(0);
     }
     free(inst);
+
+    /* Text pass — one instance per cell with a renderable codepoint. */
+    esc_gl_text_inst* tinst = (esc_gl_text_inst*)malloc(batch->cell_count * sizeof(esc_gl_text_inst));
+    if (!tinst) return;
+    size_t tn = esc_gl_pack_text_instances(g, batch, tinst);
+    if (tn > 0) {
+        size_t bytes = tn * sizeof(esc_gl_text_inst);
+        g->gl.BindBuffer(GL_ARRAY_BUFFER, g->vbo_cell_text);
+        if (bytes > g->vbo_cell_text_capacity) {
+            g->gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, tinst, GL_DYNAMIC_DRAW);
+            g->vbo_cell_text_capacity = bytes;
+        } else {
+            g->gl.BufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, tinst);
+        }
+        g->gl.UseProgram(g->prog_cell_text);
+        g->gl.ActiveTexture(GL_TEXTURE0);
+        g->gl.BindTexture(GL_TEXTURE_2D, g->tex_atlas);
+        if (g->text_loc_atlas_size >= 0) {
+            g->gl.Uniform2f(g->text_loc_atlas_size,
+                            (float)g->atlas_w_px, (float)g->atlas_h_px);
+        }
+        g->gl.BindVertexArray(g->vao_cell_text);
+        g->gl.DrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)tn);
+        g->gl.BindVertexArray(0);
+        g->gl.UseProgram(0);
+    }
+    free(tinst);
 }
 
 static void gl_end_frame(void* self) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
     if (!g->in_frame) return;
     g->in_frame = false;
 
@@ -662,7 +876,7 @@ static void gl_end_frame(void* self) {
 }
 
 static bool gl_set_custom_shader(void* self, const char* glsl_source) {
-    sp_renderer_gl* g = (sp_renderer_gl*)self;
+    esc_renderer_gl* g = (esc_renderer_gl*)self;
 
     /* Cache the source so the host can re-fetch / re-link if specialization changes. */
     free(g->custom_post_src);
@@ -671,22 +885,22 @@ static bool gl_set_custom_shader(void* self, const char* glsl_source) {
     if (!glsl_source) {
         /* Restore default identity post pass. */
         if (g->prog_post) g->gl.DeleteProgram(g->prog_post);
-        g->prog_post = sp_gl_build_program(g, sp_shader_post_v, sp_shader_post_f, false);
+        g->prog_post = esc_gl_build_program(g, esc_shader_post_v, esc_shader_post_f, false);
         return g->prog_post != 0;
     }
 
-    g->custom_post_src = sp_strdup_(glsl_source);
+    g->custom_post_src = esc_strdup_(glsl_source);
 
     /* Build a fragment by prepending the shadertoy_prefix to the user body. */
-    size_t plen = strlen(sp_shader_shadertoy_prefix);
+    size_t plen = strlen(esc_shader_shadertoy_prefix);
     size_t blen = strlen(glsl_source);
     char* combined = (char*)malloc(plen + blen + 2);
     if (!combined) return false;
-    memcpy(combined, sp_shader_shadertoy_prefix, plen);
+    memcpy(combined, esc_shader_shadertoy_prefix, plen);
     combined[plen] = '\n';
     memcpy(combined + plen + 1, glsl_source, blen + 1);
 
-    GLuint new_prog = sp_gl_build_program(g, sp_shader_post_v, combined, false);
+    GLuint new_prog = esc_gl_build_program(g, esc_shader_post_v, combined, false);
     free(combined);
     if (!new_prog) return false;
 
@@ -701,12 +915,12 @@ static bool gl_set_custom_shader(void* self, const char* glsl_source) {
     return true;
 }
 
-static void gl_upload_glyph(void* self, const sp_glyph* g_in) {
+static void gl_upload_glyph(void* self, const esc_glyph* g_in) {
     /* Glyph atlas upload lands in the follow-up text-pass commit. */
     (void)self; (void)g_in;
 }
 
-static const sp_renderer_vtbl SP_GL_VTBL = {
+static const esc_renderer_vtbl ESC_GL_VTBL = {
     .init              = gl_init,
     .shutdown          = gl_shutdown,
     .resize            = gl_resize,
@@ -717,16 +931,16 @@ static const sp_renderer_vtbl SP_GL_VTBL = {
     .upload_glyph      = gl_upload_glyph,
 };
 
-SPIRITTY_API sp_renderer* sp_renderer_gl_create(void) {
-    sp_renderer*    r = (sp_renderer*)calloc(1, sizeof(sp_renderer));
-    sp_renderer_gl* g = (sp_renderer_gl*)calloc(1, sizeof(sp_renderer_gl));
+ESC_API esc_renderer* esc_renderer_gl_create(void) {
+    esc_renderer*    r = (esc_renderer*)calloc(1, sizeof(esc_renderer));
+    esc_renderer_gl* g = (esc_renderer_gl*)calloc(1, sizeof(esc_renderer_gl));
     if (!r || !g) { free(r); free(g); return NULL; }
-    r->vt   = &SP_GL_VTBL;
+    r->vt   = &ESC_GL_VTBL;
     r->self = g;
     return r;
 }
 
-SPIRITTY_API void sp_renderer_gl_destroy(sp_renderer* r) {
+ESC_API void esc_renderer_gl_destroy(esc_renderer* r) {
     if (!r) return;
     if (r->self) {
         gl_shutdown(r->self);

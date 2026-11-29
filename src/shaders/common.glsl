@@ -1,15 +1,15 @@
-// Spiritty shared shader header. Included by every other shader at the
+// ESCapade shared shader header. Included by every other shader at the
 // top, after the host-injected `#version` line and specialization
 // `#define` block.
 //
 // Specialization defines (set by host before compile, never branched at
 // runtime):
-//   SPIRITTY_USE_LINEAR_BLENDING   - fb is linear; skip in-shader gamma
-//   SPIRITTY_USE_LINEAR_CORRECTION - alpha-correct grayscale glyphs to
+//   ESC_USE_LINEAR_BLENDING   - fb is linear; skip in-shader gamma
+//   ESC_USE_LINEAR_CORRECTION - alpha-correct grayscale glyphs to
 //                                    match gamma-incorrect perceptual weight
-//   SPIRITTY_USE_DISPLAY_P3        - render in Display-P3 primaries
-//   SPIRITTY_USE_MSDF              - text path samples MSDF, not raster mask
-//   SPIRITTY_HAS_COLOR_GLYPHS      - compile the color-atlas branch
+//   ESC_USE_DISPLAY_P3        - render in Display-P3 primaries
+//   ESC_USE_MSDF              - text path samples MSDF, not raster mask
+//   ESC_HAS_COLOR_GLYPHS      - compile the color-atlas branch
 //
 // All public globals live in one std140 UBO at binding 0. Per-pass storage
 // (atlases, scene texture) takes binding 1+.
@@ -52,7 +52,7 @@ vec3 unlinearize(vec3 c) {
 }
 vec4 unlinearize(vec4 c) { return vec4(unlinearize(c.rgb), c.a); }
 
-#ifdef SPIRITTY_USE_DISPLAY_P3
+#ifdef ESC_USE_DISPLAY_P3
 // sRGB-linear -> Display-P3 linear (Bradford-adapted, D65->D65).
 // Matrix from W3C CSS Color 4 (https://www.w3.org/TR/css-color-4/#color-conversion-code).
 const mat3 SRGB_TO_P3 = mat3(
@@ -69,9 +69,9 @@ vec3 to_display_p3_linear(vec3 srgb_linear) { return SRGB_TO_P3 * srgb_linear; }
 //
 // Specialization eliminates the gamma branches per program variant.
 vec4 prepare_color(vec4 srgb) {
-#ifdef SPIRITTY_USE_LINEAR_BLENDING
+#ifdef ESC_USE_LINEAR_BLENDING
     vec4 c = linearize(srgb);
-  #ifdef SPIRITTY_USE_DISPLAY_P3
+  #ifdef ESC_USE_DISPLAY_P3
     c.rgb = to_display_p3_linear(c.rgb);
   #endif
 #else

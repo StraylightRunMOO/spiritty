@@ -1,13 +1,13 @@
 /*
  * internal.h — types shared across core translation units.
  *
- * NOT installed. Public API lives under include/spiritty/.
+ * NOT installed. Public API lives under include/escapade/.
  */
-#ifndef SPIRITTY_INTERNAL_H
-#define SPIRITTY_INTERNAL_H
+#ifndef ESC_INTERNAL_H
+#define ESC_INTERNAL_H
 
-#include "spiritty/spiritty.h"
-#include "spiritty/spiritty_renderer.h"
+#include "escapade/escapade.h"
+#include "escapade/escapade_renderer.h"
 
 #include <stdalign.h>
 #include <stdbool.h>
@@ -24,129 +24,129 @@ typedef struct {
     int32_t       row, col;
     bool          visible;
     bool          blink_state;
-    sp_cell_attrs attrs;
-} sp_cursor;
+    esc_cell_attrs attrs;
+} esc_cursor;
 
 /* ---- Selection -------------------------------------------------------- */
 
 typedef struct {
     bool        active;
-    sp_sel_mode mode;
+    esc_sel_mode mode;
     int32_t     start_row, start_col;
     int32_t     end_row,   end_col;
-} sp_selection;
+} esc_selection;
 
 /* ---- Line ------------------------------------------------------------- */
 
 typedef struct {
-    sp_cell* cells;        /* alignas(64) row buffer */
+    esc_cell* cells;        /* alignas(64) row buffer */
     int32_t  cols;
     bool     dirty;
-} sp_line;
+} esc_line;
 
 /* Per-line ops */
-void sp_line_init(sp_line* ln, int32_t cols);
-void sp_line_free(sp_line* ln);
-void sp_line_resize(sp_line* ln, int32_t cols, sp_cell_attrs default_attrs);
-void sp_line_clear(sp_line* ln, sp_cell_attrs default_attrs);
-void sp_line_clear_range(sp_line* ln, int32_t start, int32_t end,
-                         sp_cell_attrs default_attrs);
-/* UTF-8 text of the line (caller frees with sp_string_free). */
-char* sp_line_text(const sp_line* ln);
-char* sp_line_text_range(const sp_line* ln, int32_t start, int32_t end);
-bool  sp_codepoint_is_word(uint32_t cp);
+void esc_line_init(esc_line* ln, int32_t cols);
+void esc_line_free(esc_line* ln);
+void esc_line_resize(esc_line* ln, int32_t cols, esc_cell_attrs default_attrs);
+void esc_line_clear(esc_line* ln, esc_cell_attrs default_attrs);
+void esc_line_clear_range(esc_line* ln, int32_t start, int32_t end,
+                         esc_cell_attrs default_attrs);
+/* UTF-8 text of the line (caller frees with esc_string_free). */
+char* esc_line_text(const esc_line* ln);
+char* esc_line_text_range(const esc_line* ln, int32_t start, int32_t end);
+bool  esc_codepoint_is_word(uint32_t cp);
 
 /* ---- Buffer (active screen + scrollback) ------------------------------ */
 
-typedef struct sp_buffer sp_buffer;
+typedef struct esc_buffer esc_buffer;
 
-sp_buffer* sp_buffer_create(int32_t rows, int32_t cols, int32_t scrollback_max);
-void       sp_buffer_destroy(sp_buffer* b);
+esc_buffer* esc_buffer_create(int32_t rows, int32_t cols, int32_t scrollback_max);
+void       esc_buffer_destroy(esc_buffer* b);
 
-int32_t    sp_buffer_rows(const sp_buffer* b);
-int32_t    sp_buffer_cols(const sp_buffer* b);
+int32_t    esc_buffer_rows(const esc_buffer* b);
+int32_t    esc_buffer_cols(const esc_buffer* b);
 
-sp_line*       sp_buffer_line(sp_buffer* b, int32_t row);
-const sp_line* sp_buffer_line_const(const sp_buffer* b, int32_t row);
-sp_cell*       sp_buffer_cell(sp_buffer* b, int32_t row, int32_t col);
-const sp_cell* sp_buffer_cell_const(const sp_buffer* b, int32_t row, int32_t col);
+esc_line*       esc_buffer_line(esc_buffer* b, int32_t row);
+const esc_line* esc_buffer_line_const(const esc_buffer* b, int32_t row);
+esc_cell*       esc_buffer_cell(esc_buffer* b, int32_t row, int32_t col);
+const esc_cell* esc_buffer_cell_const(const esc_buffer* b, int32_t row, int32_t col);
 
-void sp_buffer_resize(sp_buffer* b, int32_t rows, int32_t cols,
-                      sp_cell_attrs default_attrs);
-void sp_buffer_clear(sp_buffer* b, sp_cell_attrs default_attrs);
-void sp_buffer_clear_line(sp_buffer* b, int32_t row, sp_cell_attrs def);
-void sp_buffer_clear_range(sp_buffer* b,
+void esc_buffer_resize(esc_buffer* b, int32_t rows, int32_t cols,
+                      esc_cell_attrs default_attrs);
+void esc_buffer_clear(esc_buffer* b, esc_cell_attrs default_attrs);
+void esc_buffer_clear_line(esc_buffer* b, int32_t row, esc_cell_attrs def);
+void esc_buffer_clear_range(esc_buffer* b,
                            int32_t start_row, int32_t start_col,
                            int32_t end_row,   int32_t end_col,
-                           sp_cell_attrs def);
+                           esc_cell_attrs def);
 
 /* Scroll the active region up by `count` lines; lines that fall off the
  * top get pushed into scrollback. New lines at the bottom are blank. */
-void sp_buffer_scroll_up(sp_buffer* b, int32_t count, sp_cell_attrs def);
-void sp_buffer_scroll_down(sp_buffer* b, int32_t count, sp_cell_attrs def);
+void esc_buffer_scroll_up(esc_buffer* b, int32_t count, esc_cell_attrs def);
+void esc_buffer_scroll_down(esc_buffer* b, int32_t count, esc_cell_attrs def);
 
-void sp_buffer_insert_lines(sp_buffer* b, int32_t row, int32_t count,
-                            sp_cell_attrs def);
-void sp_buffer_delete_lines(sp_buffer* b, int32_t row, int32_t count,
-                            sp_cell_attrs def);
-void sp_buffer_insert_chars(sp_buffer* b, int32_t row, int32_t col,
-                            int32_t count, sp_cell_attrs def);
-void sp_buffer_delete_chars(sp_buffer* b, int32_t row, int32_t col,
-                            int32_t count, sp_cell_attrs def);
+void esc_buffer_insert_lines(esc_buffer* b, int32_t row, int32_t count,
+                            esc_cell_attrs def);
+void esc_buffer_delete_lines(esc_buffer* b, int32_t row, int32_t count,
+                            esc_cell_attrs def);
+void esc_buffer_insert_chars(esc_buffer* b, int32_t row, int32_t col,
+                            int32_t count, esc_cell_attrs def);
+void esc_buffer_delete_chars(esc_buffer* b, int32_t row, int32_t col,
+                            int32_t count, esc_cell_attrs def);
 
 /* Write a single codepoint at (row,col); does not advance. */
-void sp_buffer_write_cp(sp_buffer* b, int32_t row, int32_t col,
-                        uint32_t cp, sp_cell_attrs attrs);
+void esc_buffer_write_cp(esc_buffer* b, int32_t row, int32_t col,
+                        uint32_t cp, esc_cell_attrs attrs);
 
-size_t sp_buffer_scrollback_size(const sp_buffer* b);
-size_t sp_buffer_scrollback_max (const sp_buffer* b);
-const sp_line* sp_buffer_scrollback_at(const sp_buffer* b, size_t idx);
+size_t esc_buffer_scrollback_size(const esc_buffer* b);
+size_t esc_buffer_scrollback_max (const esc_buffer* b);
+const esc_line* esc_buffer_scrollback_at(const esc_buffer* b, size_t idx);
 
 /* Mark all visible rows dirty. */
-void sp_buffer_mark_all_dirty(sp_buffer* b);
-void sp_buffer_clear_dirty   (sp_buffer* b);
+void esc_buffer_mark_all_dirty(esc_buffer* b);
+void esc_buffer_clear_dirty   (esc_buffer* b);
 
 /* Concatenated UTF-8 text of the visible screen (caller frees). */
-char* sp_buffer_text(const sp_buffer* b);
+char* esc_buffer_text(const esc_buffer* b);
 
 /* ---- Parser ----------------------------------------------------------- */
 
-typedef struct sp_parser sp_parser;
+typedef struct esc_parser esc_parser;
 
-sp_parser* sp_parser_create(struct sp_terminal* owner);
-void       sp_parser_destroy(sp_parser* p);
-void       sp_parser_reset  (sp_parser* p);
-void       sp_parser_feed   (sp_parser* p, const uint8_t* data, size_t len);
+esc_parser* esc_parser_create(struct esc_terminal* owner);
+void       esc_parser_destroy(esc_parser* p);
+void       esc_parser_reset  (esc_parser* p);
+void       esc_parser_feed   (esc_parser* p, const uint8_t* data, size_t len);
 
 /* ---- Selection manager ------------------------------------------------ */
 
-typedef struct sp_selmgr sp_selmgr;
+typedef struct esc_selmgr esc_selmgr;
 
-sp_selmgr* sp_selmgr_create(struct sp_terminal* owner);
-void       sp_selmgr_destroy(sp_selmgr* sm);
-void       sp_selmgr_begin  (sp_selmgr* sm, int32_t row, int32_t col, sp_sel_mode m);
-void       sp_selmgr_extend (sp_selmgr* sm, int32_t row, int32_t col);
-void       sp_selmgr_clear  (sp_selmgr* sm);
-bool       sp_selmgr_active (const sp_selmgr* sm);
-char*      sp_selmgr_text   (const sp_selmgr* sm);
-const sp_selection* sp_selmgr_selection(const sp_selmgr* sm);
+esc_selmgr* esc_selmgr_create(struct esc_terminal* owner);
+void       esc_selmgr_destroy(esc_selmgr* sm);
+void       esc_selmgr_begin  (esc_selmgr* sm, int32_t row, int32_t col, esc_sel_mode m);
+void       esc_selmgr_extend (esc_selmgr* sm, int32_t row, int32_t col);
+void       esc_selmgr_clear  (esc_selmgr* sm);
+bool       esc_selmgr_active (const esc_selmgr* sm);
+char*      esc_selmgr_text   (const esc_selmgr* sm);
+const esc_selection* esc_selmgr_selection(const esc_selmgr* sm);
 
 /* ---- Terminal internals (visible to parser/selmgr) -------------------- */
 
-struct sp_terminal {
-    sp_options    opts;
-    sp_renderer*  renderer;
-    sp_event_cb   event_cb;
+struct esc_terminal {
+    esc_options    opts;
+    esc_renderer*  renderer;
+    esc_event_cb   event_cb;
     void*         event_user;
 
-    sp_buffer*    buf;
-    sp_parser*    parser;
-    sp_selmgr*    selmgr;
+    esc_buffer*    buf;
+    esc_parser*    parser;
+    esc_selmgr*    selmgr;
 
-    sp_cursor     cursor;
-    sp_cursor     saved_cursor;
+    esc_cursor     cursor;
+    esc_cursor     saved_cursor;
 
-    sp_cell_attrs default_attrs;  /* SGR rendition the parser is currently emitting */
+    esc_cell_attrs default_attrs;  /* SGR rendition the parser is currently emitting */
     bool          insert_mode;
     bool          auto_wrap;
     bool          origin_mode;
@@ -155,20 +155,20 @@ struct sp_terminal {
     char          window_title[256];
 
     /* Render scratch — flattened active screen rebuilt each render call. */
-    sp_cell*      render_scratch;
+    esc_cell*      render_scratch;
     size_t        render_scratch_capacity;
 
     /* Wall-clock seconds since terminal creation, advanced by the host
-     * via sp_terminal_set_time(). Forwarded to the renderer for iTime. */
+     * via esc_terminal_set_time(). Forwarded to the renderer for iTime. */
     float         time_seconds;
 };
 
 /* Clamp helper used by parser/selmgr/terminal. */
-static inline int32_t sp_clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+static inline int32_t esc_clamp_i32(int32_t v, int32_t lo, int32_t hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-static inline void sp_terminal_emit(struct sp_terminal* t, const sp_event* ev) {
+static inline void esc_terminal_emit(struct esc_terminal* t, const esc_event* ev) {
     if (t && t->event_cb) t->event_cb(ev, t->event_user);
 }
 
@@ -176,4 +176,4 @@ static inline void sp_terminal_emit(struct sp_terminal* t, const sp_event* ev) {
 }
 #endif
 
-#endif /* SPIRITTY_INTERNAL_H */
+#endif /* ESC_INTERNAL_H */

@@ -2,13 +2,13 @@
  * input.ts — DOM event wiring.
  *
  * Translates keyboard / mouse / clipboard events on a host element into
- * calls on a Spiritty instance. The mapping intentionally mirrors xterm
+ * calls on a ESCapade instance. The mapping intentionally mirrors xterm
  * conventions (CSI sequences for special keys, modifier-encoded SS3 for
  * function keys, etc.) so existing curses apps Just Work.
  */
 
-import type { Spiritty, SpSelMode } from "./spiritty.js";
-import { SP_SEL_NORMAL, SP_SEL_WORD, SP_SEL_LINE } from "./spiritty.js";
+import type { ESCapade, EscSelMode } from "./escapade.js";
+import { ESC_SEL_NORMAL, ESC_SEL_WORD, ESC_SEL_LINE } from "./escapade.js";
 
 /** Standard xterm CSI sequences for cursor + nav keys. */
 const CSI_KEY_TABLE: Record<string, string> = {
@@ -70,8 +70,8 @@ export interface AttachInputArgs {
     cellHeightCss: number;
 }
 
-export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => void {
-    const canvas = spiritty.element;
+export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => void {
+    const canvas = escapade.element;
 
     // Make the canvas focusable so keydown lands here.
     if (!canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
@@ -80,7 +80,7 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
         const seq = translateKey(ev);
         if (seq === null) return;
         ev.preventDefault();
-        spiritty.sendKey(seq);
+        escapade.sendKey(seq);
     };
 
     /** Convert a (clientX, clientY) into terminal (row, col), clamped. */
@@ -88,9 +88,9 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
         const rect = canvas.getBoundingClientRect();
         const x = ev.clientX - rect.left;
         const y = ev.clientY - rect.top;
-        const col = Math.max(0, Math.min(spiritty.handle.cols() - 1,
+        const col = Math.max(0, Math.min(escapade.handle.cols() - 1,
                                           Math.floor(x / args.cellWidthCss)));
-        const row = Math.max(0, Math.min(spiritty.handle.rows() - 1,
+        const row = Math.max(0, Math.min(escapade.handle.rows() - 1,
                                           Math.floor(y / args.cellHeightCss)));
         return { row, col };
     };
@@ -100,12 +100,12 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
     const onMouseDown = (ev: MouseEvent) => {
         canvas.focus();
         const { row, col } = hitTest(ev);
-        spiritty.sendMouse(row, col, ev.button, /*pressed=*/true);
+        escapade.sendMouse(row, col, ev.button, /*pressed=*/true);
         if (ev.button === 0) {
-            const mode: SpSelMode = ev.detail >= 3 ? SP_SEL_LINE :
-                                    ev.detail === 2 ? SP_SEL_WORD :
-                                                      SP_SEL_NORMAL;
-            spiritty.selectionBegin(row, col, mode);
+            const mode: EscSelMode = ev.detail >= 3 ? ESC_SEL_LINE :
+                                    ev.detail === 2 ? ESC_SEL_WORD :
+                                                      ESC_SEL_NORMAL;
+            escapade.selectionBegin(row, col, mode);
             dragging = true;
         }
     };
@@ -113,15 +113,15 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
     const onMouseMove = (ev: MouseEvent) => {
         if (!dragging) return;
         const { row, col } = hitTest(ev);
-        spiritty.selectionExtend(row, col);
+        escapade.selectionExtend(row, col);
     };
 
     const onMouseUp = (ev: MouseEvent) => {
         const { row, col } = hitTest(ev);
-        spiritty.sendMouse(row, col, ev.button, /*pressed=*/false);
+        escapade.sendMouse(row, col, ev.button, /*pressed=*/false);
         if (ev.button === 0 && dragging) {
             dragging = false;
-            const text = spiritty.selectionText();
+            const text = escapade.selectionText();
             if (text.length > 0 && navigator.clipboard) {
                 void navigator.clipboard.writeText(text);
             }
@@ -132,7 +132,7 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
         const text = ev.clipboardData?.getData("text/plain") ?? "";
         if (text.length > 0) {
             ev.preventDefault();
-            spiritty.sendKey(text);
+            escapade.sendKey(text);
         }
     };
 
@@ -141,7 +141,7 @@ export function attachInput(spiritty: Spiritty, args: AttachInputArgs): () => vo
         ev.preventDefault();
         if (navigator.clipboard) {
             navigator.clipboard.readText().then(text => {
-                if (text.length > 0) spiritty.sendKey(text);
+                if (text.length > 0) escapade.sendKey(text);
             }).catch(() => { /* clipboard read denied; ignore. */ });
         }
     };

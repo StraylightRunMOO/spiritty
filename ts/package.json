@@ -1,9 +1,9 @@
 {
-  "name": "spiritty",
-  "version": "0.1.0",
+  "name": "escapade",
+  "version": "1.0.0-rc.1",
   "private": true,
   "type": "module",
-  "description": "Spiritty terminal emulator — TypeScript wrapper for the WASM core.",
+  "description": "ESCapade terminal emulator — TypeScript wrapper for the WASM core.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

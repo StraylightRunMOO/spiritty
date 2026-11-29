@@ -5,21 +5,21 @@
  * prepends the shadertoy_prefix.glsl uniform header automatically.
  */
 
-import type { Spiritty } from "./spiritty.js";
+import type { ESCapade } from "./escapade.js";
 
-export async function loadShader(spiritty: Spiritty, url: string): Promise<boolean> {
+export async function loadShader(escapade: ESCapade, url: string): Promise<boolean> {
     const res = await fetch(url, { cache: "no-cache" });
     if (!res.ok) {
         throw new Error(`shader_loader: GET ${url} failed (${res.status})`);
     }
     const glsl = await res.text();
-    return spiritty.setCustomShader(glsl);
+    return escapade.setCustomShader(glsl);
 }
 
 /** Disable any custom post-process and return to the identity pass. */
-export function clearShader(spiritty: Spiritty): boolean {
+export function clearShader(escapade: ESCapade): boolean {
     // The C ABI accepts NULL via passing an empty string — embind copies
-    // the empty std::string and sp_terminal_set_custom_shader treats a
+    // the empty std::string and esc_terminal_set_custom_shader treats a
     // zero-length payload as "restore default".
-    return spiritty.setCustomShader("");
+    return escapade.setCustomShader("");
 }

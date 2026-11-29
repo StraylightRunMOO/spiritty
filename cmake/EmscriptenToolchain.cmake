@@ -3,7 +3,7 @@
 #
 #   cmake -S . -B build-wasm \
 #       -DCMAKE_TOOLCHAIN_FILE=cmake/EmscriptenToolchain.cmake \
-#       -DSPIRITTY_BUILD_WASM=ON
+#       -DESC_BUILD_WASM=ON
 #
 # We do this so consumers don't have to type the full upstream path; they
 # just need EMSDK on their environment (which `emsdk_env.sh` provides).

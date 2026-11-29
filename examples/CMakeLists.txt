@@ -1,5 +1,5 @@
 add_executable(simple_terminal simple_terminal.c)
-target_link_libraries(simple_terminal PRIVATE spiritty)
+target_link_libraries(simple_terminal PRIVATE escapade)
 set_target_properties(simple_terminal PROPERTIES
     C_STANDARD          11
     C_STANDARD_REQUIRED ON

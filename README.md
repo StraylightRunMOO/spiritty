@@ -1,4 +1,4 @@
-# 🕊️ Spiritty
+# 🕊️ ESCapade
 
 A high-performance, GPU-accelerated terminal emulator for the browser, inspired by Ghostty's architecture and built with WebGL.
 
@@ -25,13 +25,13 @@ A high-performance, GPU-accelerated terminal emulator for the browser, inspired 
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Spiritty Terminal</title>
-    <script src="spiritty.js"></script>
+    <title>ESCapade Terminal</title>
+    <script src="escapade.js"></script>
 </head>
 <body>
     <div id="terminal"></div>
     <script>
-        const terminal = new Spiritty('terminal', {
+        const terminal = new ESCapade('terminal', {
             cols: 80,
             rows: 24,
             fontFamily: 'JetBrains Mono, monospace',
@@ -53,9 +53,9 @@ A high-performance, GPU-accelerated terminal emulator for the browser, inspired 
 ### C++ Usage
 
 ```cpp
-#include <spiritty/terminal.h>
+#include <escapade/terminal.h>
 
-using namespace spiritty;
+using namespace escapade;
 
 int main() {
     TerminalOptions options;
@@ -90,8 +90,8 @@ int main() {
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/spiritty.git
-cd spiritty
+git clone https://github.com/yourusername/escapade.git
+cd escapade
 
 # Create build directory
 mkdir build && cd build
@@ -108,12 +108,12 @@ cmake --install .
 
 ### Build Options
 
-- `SPIRITTY_BUILD_EXAMPLES`: Build example programs (default: ON)
-- `SPIRITTY_BUILD_TESTS`: Build test suite (default: OFF)
+- `ESC_BUILD_EXAMPLES`: Build example programs (default: ON)
+- `ESC_BUILD_TESTS`: Build test suite (default: OFF)
 
 ## Architecture
 
-Spiritty is designed with performance and modularity in mind:
+ESCapade is designed with performance and modularity in mind:
 
 ### Core Components
 
@@ -228,7 +228,7 @@ terminal.on('resize', ({ cols, rows }) => {
 
 ## ANSI Support
 
-Spiritty supports a comprehensive set of ANSI escape sequences:
+ESCapade supports a comprehensive set of ANSI escape sequences:
 
 ### Cursor Movement
 
@@ -267,7 +267,7 @@ Spiritty supports a comprehensive set of ANSI escape sequences:
 
 ## Performance
 
-Spiritty is designed for high performance:
+ESCapade is designed for high performance:
 
 - **GPU Rendering**: WebGL-powered text rendering at 60fps
 - **Efficient Buffer**: Optimized data structures for large scrollback
@@ -287,7 +287,7 @@ Benchmarks (on a modern laptop):
 - Safari 15+
 - Edge 79+
 
-For older browsers, Spiritty falls back to Canvas 2D rendering.
+For older browsers, ESCapade falls back to Canvas 2D rendering.
 
 ## Contributing
 
@@ -311,7 +311,7 @@ npm run build
 
 ## License
 
-Spiritty is released under the MIT License. See [LICENSE](LICENSE) for details.
+ESCapade is released under the MIT License. See [LICENSE](LICENSE) for details.
 
 ## Acknowledgments
 
@@ -321,11 +321,11 @@ Spiritty is released under the MIT License. See [LICENSE](LICENSE) for details.
 
 ## Links
 
-- [GitHub Repository](https://github.com/yourusername/spiritty)
-- [Documentation](https://spiritty.dev/docs)
-- [Examples](https://spiritty.dev/examples)
-- [NPM Package](https://npmjs.com/package/spiritty)
+- [GitHub Repository](https://github.com/yourusername/escapade)
+- [Documentation](https://escapade.dev/docs)
+- [Examples](https://escapade.dev/examples)
+- [NPM Package](https://npmjs.com/package/escapade)
 
 ---
 
-Made with ❤️ by the Spiritty team
+Made with ❤️ by the ESCapade team

@@ -1,0 +1,7 @@
+escapade perf smoke — 10 MB / iter, 5 iters
+  iter 0: 0.288 s  (34.8 MB/s, 27.4 ns/byte)
+  iter 1: 0.279 s  (35.9 MB/s, 26.6 ns/byte)
+  iter 2: 0.269 s  (37.1 MB/s, 25.7 ns/byte)
+  iter 3: 0.269 s  (37.1 MB/s, 25.7 ns/byte)
+  iter 4: 0.316 s  (31.7 MB/s, 30.1 ns/byte)
+perf_smoke: best=37.1 MB/s  median=35.9 MB/s  mean=35.2 MB/s  (10 MB)

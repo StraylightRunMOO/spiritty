@@ -1,5 +1,5 @@
 /*
- * spiritty_renderer.h — pluggable renderer vtable.
+ * escapade_renderer.h — pluggable renderer vtable.
  *
  * Two backends ship with the project today:
  *   - renderer_gl.c     (OpenGL 3.3 core, native)
@@ -7,10 +7,10 @@
  *
  * Both consume the same GLSL sources from the src/shaders directory.
  */
-#ifndef SPIRITTY_RENDERER_H
-#define SPIRITTY_RENDERER_H
+#ifndef ESC_RENDERER_H
+#define ESC_RENDERER_H
 
-#include "spiritty.h"
+#include "escapade.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +41,7 @@ typedef struct {
     /* GL function loader. Pass glfwGetProcAddress / emscripten_webgl_get_proc_address.
      * Optional for backends that don't need it (null renderer ignores). */
     void*   (*gl_loader)(const char* name);
-} sp_renderer_opts;
+} esc_renderer_opts;
 
 /* A glyph the core asks the renderer to upload into its atlas. */
 typedef struct {
@@ -52,12 +52,12 @@ typedef struct {
     int16_t        bearing_y;
     float          advance;
     const uint8_t* pixels;        /* R8 grayscale, width_px * height_px */
-} sp_glyph;
+} esc_glyph;
 
 /* A batched draw call worth of cells. The renderer is free to copy or
  * keep the pointer alive only for the duration of draw_cells(). */
 typedef struct {
-    const sp_cell* SPIRITTY_RESTRICT cells;
+    const esc_cell* ESC_RESTRICT cells;
     size_t                  cell_count;
     int32_t                 cols;
     int32_t                 rows;
@@ -65,21 +65,21 @@ typedef struct {
     int32_t                 cursor_col;
     bool                    cursor_visible;
     float                   time_seconds;  /* for shader iTime */
-} sp_cell_batch;
+} esc_cell_batch;
 
-typedef struct sp_renderer_vtbl {
-    bool (*init)(void* self, const sp_renderer_opts* opts);
+typedef struct esc_renderer_vtbl {
+    bool (*init)(void* self, const esc_renderer_opts* opts);
     void (*shutdown)(void* self);
     void (*resize)(void* self, int32_t fb_w, int32_t fb_h);
     void (*begin_frame)(void* self);
-    void (*draw_cells)(void* self, const sp_cell_batch* batch);
+    void (*draw_cells)(void* self, const esc_cell_batch* batch);
     void (*end_frame)(void* self);
     bool (*set_custom_shader)(void* self, const char* glsl_source);
-    void (*upload_glyph)(void* self, const sp_glyph* glyph);
-} sp_renderer_vtbl;
+    void (*upload_glyph)(void* self, const esc_glyph* glyph);
+} esc_renderer_vtbl;
 
-struct sp_renderer {
-    const sp_renderer_vtbl* vt;
+struct esc_renderer {
+    const esc_renderer_vtbl* vt;
     void*                   self;
 };
 
@@ -88,32 +88,32 @@ struct sp_renderer {
 
 /* Null renderer — always available. Records vtable activity for tests
  * and serves as a reference implementation of the contract. */
-SPIRITTY_API sp_renderer* sp_renderer_null_create(void);
-SPIRITTY_API void         sp_renderer_null_destroy(sp_renderer* r);
-SPIRITTY_API bool         sp_renderer_null_initialized(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_begin_frames(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_end_frames(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_draw_calls(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_glyph_uploads(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_resizes(const sp_renderer* r);
-SPIRITTY_API uint64_t     sp_renderer_null_misordered_draws(const sp_renderer* r);
-SPIRITTY_API size_t       sp_renderer_null_last_cell_count(const sp_renderer* r);
-SPIRITTY_API const char*  sp_renderer_null_last_custom_shader(const sp_renderer* r);
-SPIRITTY_API void         sp_renderer_null_capture_cells(sp_renderer* r, bool enable);
-SPIRITTY_API const sp_cell* sp_renderer_null_captured_cells(const sp_renderer* r);
+ESC_API esc_renderer* esc_renderer_null_create(void);
+ESC_API void         esc_renderer_null_destroy(esc_renderer* r);
+ESC_API bool         esc_renderer_null_initialized(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_begin_frames(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_end_frames(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_draw_calls(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_glyph_uploads(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_resizes(const esc_renderer* r);
+ESC_API uint64_t     esc_renderer_null_misordered_draws(const esc_renderer* r);
+ESC_API size_t       esc_renderer_null_last_cell_count(const esc_renderer* r);
+ESC_API const char*  esc_renderer_null_last_custom_shader(const esc_renderer* r);
+ESC_API void         esc_renderer_null_capture_cells(esc_renderer* r, bool enable);
+ESC_API const esc_cell* esc_renderer_null_captured_cells(const esc_renderer* r);
 
-#if defined(SPIRITTY_HAVE_GL)
-SPIRITTY_API sp_renderer* sp_renderer_gl_create(void);
-SPIRITTY_API void         sp_renderer_gl_destroy(sp_renderer* r);
+#if defined(ESC_HAVE_GL)
+ESC_API esc_renderer* esc_renderer_gl_create(void);
+ESC_API void         esc_renderer_gl_destroy(esc_renderer* r);
 #endif
 
-#if defined(SPIRITTY_HAVE_WEBGL) || defined(__EMSCRIPTEN__)
-SPIRITTY_API sp_renderer* sp_renderer_webgl_create(void);
-SPIRITTY_API void         sp_renderer_webgl_destroy(sp_renderer* r);
+#if defined(ESC_HAVE_WEBGL) || defined(__EMSCRIPTEN__)
+ESC_API esc_renderer* esc_renderer_webgl_create(void);
+ESC_API void         esc_renderer_webgl_destroy(esc_renderer* r);
 #endif
 
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
 
-#endif /* SPIRITTY_RENDERER_H */
+#endif /* ESC_RENDERER_H */
