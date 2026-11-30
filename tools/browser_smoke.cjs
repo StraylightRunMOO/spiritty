@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
         await page.goto(process.env.ESC_QA_URL || 'http://127.0.0.1:5173');
         await page.waitForFunction(() => globalThis.escapade?.handle?.valid());
         assert.match(await page.title(), /ESCapade/);
-        assert.equal(await page.evaluate(() => escapade.version()), '1.0.0-rc.1');
+        assert.equal(await page.evaluate(() => escapade.version()), '1.0.0-rc3');
         await page.locator('canvas').click();
         await page.keyboard.type('hello');
         assert.equal(await page.evaluate(() => { escapade.selectionBegin(4, 0, 1); escapade.selectionExtend(4, 4); return escapade.selectionText(); }), 'hello');
@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
             const bytes = [...fs.readFileSync(`${__dirname}/../test/fonts/${file}`)];
             assert.equal(await page.evaluate(bytes => escapade.addFont(Uint8Array.from(bytes)), bytes), true);
         }
-        await page.evaluate(() => { escapade.clear(); escapade.write('ESCapade 1.0.0-rc.1\r\n\x1b[1mBold\x1b[0m \x1b[3mItalic\x1b[0m \x1b[1;3mBoldItalic\x1b[0m\r\nCombining e\u0301 and wide 界\r\nShaping سلام\r\n\x1b[31mred \x1b[32mgreen \x1b[34mblue\x1b[0m'); escapade.stop(); escapade.handle.render(); });
+        await page.evaluate(() => { escapade.clear(); escapade.write('ESCapade 1.0.0-rc3\r\n\x1b[1mBold\x1b[0m \x1b[3mItalic\x1b[0m \x1b[1;3mBoldItalic\x1b[0m\r\nCombining e\u0301 and wide 界\r\nShaping سلام\r\n\x1b[31mred \x1b[32mgreen \x1b[34mblue\x1b[0m'); escapade.stop(); escapade.handle.render(); });
         if (process.env.ESC_QA_OUT) await page.screenshot({ path: `${process.env.ESC_QA_OUT}/browser.png` });
         assert.equal(await page.evaluate(() => escapade.setCustomShader('void mainImage(out vec4 c,in vec2 p){c=texture(iChannel0,p/iResolution.xy);}')), true);
         await page.evaluate(() => { escapade.setCustomShader(''); escapade.setFontSize(16, 2); escapade.resize(35, 12); escapade.handle.render(); });

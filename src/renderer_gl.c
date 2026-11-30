@@ -47,6 +47,8 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_RGBA 0x1908
 #define GL_RGBA8 0x8058
+#define GL_SRGB8_ALPHA8 0x8C43
+#define GL_FRAMEBUFFER_SRGB 0x8DB9
 #define GL_RED 0x1903
 #define GL_R8 0x8229
 #define GL_TEXTURE_2D 0x0DE1
@@ -123,6 +125,7 @@ typedef GLint (*PFN_glGetUniformLocation)(GLuint, const GLchar *);
 typedef void (*PFN_glUniform1i)(GLint, GLint);
 typedef void (*PFN_glUniform1f)(GLint, GLfloat);
 typedef void (*PFN_glUniform2f)(GLint, GLfloat, GLfloat);
+typedef void (*PFN_glUniform3f)(GLint, GLfloat, GLfloat, GLfloat);
 
 typedef void (*PFN_glDrawArrays)(GLenum, GLint, GLsizei);
 typedef void (*PFN_glDrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
@@ -186,6 +189,7 @@ typedef struct {
     PFN_glUniform1i Uniform1i;
     PFN_glUniform1f Uniform1f;
     PFN_glUniform2f Uniform2f;
+    PFN_glUniform3f Uniform3f;
     PFN_glDrawArrays DrawArrays;
     PFN_glDrawArraysInstanced DrawArraysInstanced;
     PFN_glGenFramebuffers GenFramebuffers;
@@ -253,6 +257,7 @@ static bool esc_gl_load(esc_gl_api *api, void *(*loader)(const char *)) {
     GL_LOAD(api, loader, Uniform1i);
     GL_LOAD(api, loader, Uniform1f);
     GL_LOAD(api, loader, Uniform2f);
+    GL_LOAD(api, loader, Uniform3f);
     GL_LOAD(api, loader, DrawArrays);
     GL_LOAD(api, loader, DrawArraysInstanced);
     GL_LOAD(api, loader, GenFramebuffers);
@@ -281,7 +286,7 @@ static bool esc_gl_load(esc_gl_api *api, void *(*loader)(const char *)) {
            api->GetShaderiv && api->GetShaderInfoLog && api->CreateProgram && api->DeleteProgram &&
            api->AttachShader && api->LinkProgram && api->GetProgramiv && api->GetProgramInfoLog &&
            api->UseProgram && api->GetUniformBlockIndex && api->UniformBlockBinding &&
-           api->GetUniformLocation && api->Uniform1i && api->Uniform1f && api->Uniform2f &&
+           api->GetUniformLocation && api->Uniform1i && api->Uniform1f && api->Uniform2f && api->Uniform3f &&
            api->DrawArrays && api->DrawArraysInstanced && api->GenFramebuffers &&
            api->DeleteFramebuffers && api->BindFramebuffer && api->CheckFramebufferStatus &&
            api->FramebufferTexture2D && api->GenTextures && api->DeleteTextures &&
@@ -325,6 +330,7 @@ typedef esc_text_instance esc_gl_text_inst;
 typedef struct {
     esc_gl_api gl;
     esc_renderer_opts opts;
+    float time_seconds;
     int32_t fb_w, fb_h;
 
     bool initialized;
@@ -516,7 +522,8 @@ static bool esc_gl_ensure_scene_fbo(esc_renderer_gl *g, int32_t w, int32_t h) {
 
     g->gl.GenTextures(1, &g->tex_scene);
     g->gl.BindTexture(GL_TEXTURE_2D, g->tex_scene);
-    g->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    g->gl.TexImage2D(GL_TEXTURE_2D, 0, g->opts.use_linear_blending ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+                     w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     g->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -704,6 +711,9 @@ static bool gl_init(void *self, const esc_renderer_opts *opts) {
     GLint loc_atlas = g->gl.GetUniformLocation(g->prog_cell_text, "u_atlas");
     if (loc_atlas >= 0)
         g->gl.Uniform1i(loc_atlas, 0);
+    GLint loc_aa = g->gl.GetUniformLocation(g->prog_cell_text, "u_antialias");
+    if (loc_aa >= 0)
+        g->gl.Uniform1i(loc_aa, opts->antialias ? 1 : 0);
     g->text_loc_atlas_size = g->gl.GetUniformLocation(g->prog_cell_text, "u_atlas_size_px");
     if (g->text_loc_atlas_size >= 0) {
         g->gl.Uniform2f(g->text_loc_atlas_size, (float)g->atlas_w_px, (float)g->atlas_h_px);
@@ -776,6 +786,10 @@ static void gl_begin_frame(void *self) {
         return;
     g->in_frame = true;
     g->gl.BindFramebuffer(GL_FRAMEBUFFER, g->fbo_scene);
+    if (g->opts.use_linear_blending)
+        g->gl.Enable(GL_FRAMEBUFFER_SRGB);
+    else
+        g->gl.Disable(GL_FRAMEBUFFER_SRGB);
     g->gl.Viewport(0, 0, g->fb_w, g->fb_h);
     g->gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     g->gl.Clear(GL_COLOR_BUFFER_BIT);
@@ -787,6 +801,7 @@ static void gl_draw_cells(void *self, const esc_cell_batch *batch) {
     esc_renderer_gl *g = (esc_renderer_gl *)self;
     if (!g->in_frame || !batch || batch->cell_count == 0)
         return;
+    g->time_seconds = batch->time_seconds;
     if (batch->fonts)
         esc_font_set_metrics(batch->fonts, &g->opts.cell_width_px, &g->opts.cell_height_px, NULL);
 
@@ -879,6 +894,8 @@ static void gl_end_frame(void *self) {
     g->in_frame = false;
 
     /* Composite scene -> default framebuffer via post-process program. */
+    g->gl.Disable(GL_BLEND);
+    g->gl.Disable(GL_FRAMEBUFFER_SRGB);
     g->gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g->gl.Viewport(0, 0, g->fb_w, g->fb_h);
     g->gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -889,9 +906,9 @@ static void gl_end_frame(void *self) {
     /* Update common shadertoy uniforms if present. */
     GLint loc;
     if ((loc = g->gl.GetUniformLocation(g->prog_post, "iResolution")) >= 0)
-        g->gl.Uniform2f(loc, (float)g->fb_w, (float)g->fb_h);
+        g->gl.Uniform3f(loc, (float)g->fb_w, (float)g->fb_h, 1.0f);
     if ((loc = g->gl.GetUniformLocation(g->prog_post, "iTime")) >= 0)
-        g->gl.Uniform1f(loc, 0.0f); /* host advances via set_custom_shader cycle */
+        g->gl.Uniform1f(loc, g->time_seconds);
     g->gl.BindVertexArray(g->vao_post);
     g->gl.DrawArrays(GL_TRIANGLES, 0, 3);
     g->gl.BindVertexArray(0);

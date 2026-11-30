@@ -32,6 +32,97 @@ static int add_fixture(esc_font_set *fonts, const char *name) {
     fclose(f);
     return ok;
 }
+/* Pixel checks catch AA being silently disabled, color encoding occurring
+ * twice, wrong-sized resolution uniforms, frozen time and post-pass blur. */
+static int check_post_pixels(esc_terminal *t, esc_renderer *r, int width, int height) {
+    size_t bytes = (size_t)width * (size_t)height * 3;
+    uint8_t *before = malloc(bytes), *after = malloc(bytes);
+    if (!before || !after)
+        return 10;
+    esc_terminal_set_custom_shader(t, NULL);
+    esc_terminal_render(t);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, before);
+    if (!esc_terminal_set_custom_shader(
+            t, "void mainImage(out vec4 c,in vec2 p){c=texture(iChannel0,p/iResolution.xy);}"))
+        return 11;
+    esc_terminal_render(t);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, after);
+    if (memcmp(before, after, bytes) || glGetError() != GL_NO_ERROR)
+        return 12;
+    /* Every component of iResolution and host-provided iTime is observable. */
+    if (!esc_terminal_set_custom_shader(t,
+                                        "void mainImage(out vec4 c,in vec2 "
+                                        "p){c=vec4(p.x/iResolution.x,iTime/4.,iResolution.z,1.);}"))
+        return 13;
+    esc_terminal_set_time(t, 2);
+    esc_terminal_render(t);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, after);
+    size_t mid = ((size_t)height / 2 * (size_t)width + (size_t)width / 2) * 3;
+    if (after[mid] < 126 || after[mid] > 190 || after[mid + 1] < 126 || after[mid + 1] > 190 ||
+        after[mid + 2] != 255 || glGetError() != GL_NO_ERROR)
+        return 14;
+    esc_terminal_set_time(t, 0);
+    esc_terminal_render(t);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, after);
+    if (after[mid + 1] != 0 || glGetError() != GL_NO_ERROR)
+        return 15;
+    if (!esc_terminal_set_custom_shader(t, NULL))
+        return 16;
+    esc_terminal_render(t);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, after);
+    if (memcmp(before, after, bytes))
+        return 17;
+    free(before);
+    free(after);
+    (void)r;
+    return 0;
+}
+static int check_aa_modes(esc_terminal *t, esc_renderer *r, esc_renderer_opts ro) {
+    esc_terminal_reset(t);
+    const char *sample = "\033[?25lAg";
+    esc_terminal_write(t, (const uint8_t *)sample, strlen(sample));
+    for (int linear = 0; linear <= 1; ++linear) {
+        for (int aa = 0; aa <= 1; ++aa) {
+            esc_terminal_attach_renderer(t, NULL);
+            r->vt->shutdown(r->self);
+            ro.antialias = aa != 0;
+            ro.use_linear_blending = linear != 0;
+            ro.use_linear_correction = linear != 0;
+            if (!r->vt->init(r->self, &ro))
+                return 20;
+            esc_terminal_attach_renderer(t, r);
+            esc_terminal_render(t);
+            uint8_t pixels[128 * 80 * 3];
+            /* Top-left contains only white text on black, with cursor hidden. */
+            glReadPixels(0, ro.framebuffer_height - 80, 128, 80, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+            size_t gray = 0, white = 0;
+            for (size_t i = 0; i < sizeof pixels; ++i) {
+                if (pixels[i] > 2 && pixels[i] < 253)
+                    ++gray;
+                if (pixels[i] >= 253)
+                    ++white;
+            }
+            if (!white || (aa ? gray == 0 : gray != 0))
+                return 21;
+            int result = check_post_pixels(t, r, ro.framebuffer_width, ro.framebuffer_height);
+            if (result)
+                return result;
+            /* A non-endpoint color must survive the scene-to-display conversion. */
+            const char *background = "\033[48;2;16;64;192m\033[2J";
+            esc_terminal_write(t, (const uint8_t *)background, strlen(background));
+            esc_terminal_render(t);
+            uint8_t color[3];
+            glReadPixels(1, ro.framebuffer_height - 1, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, color);
+            if (abs((int)color[0] - 16) > 2 || abs((int)color[1] - 64) > 2 ||
+                abs((int)color[2] - 192) > 2 || glGetError() != GL_NO_ERROR)
+                return 22;
+            esc_terminal_reset(t);
+            esc_terminal_write(t, (const uint8_t *)sample, strlen(sample));
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -83,6 +174,9 @@ int main(int argc, char **argv) {
     ro.framebuffer_width = 1000;
     ro.framebuffer_height = 480;
     ro.fonts = fonts;
+    ro.antialias = true;
+    ro.use_linear_blending = true;
+    ro.use_linear_correction = true;
     ro.gl_loader = load_gl;
     if (!renderer->vt->init(renderer->self, &ro))
         return 1;
@@ -125,6 +219,11 @@ int main(int argc, char **argv) {
     if (!esc_terminal_set_custom_shader(
             t, "void mainImage(out vec4 c,in vec2 p){ c=texture(iChannel0,p/iResolution.xy); }"))
         return 4;
+    int post_result = check_post_pixels(t, renderer, 1000, 480);
+    if (post_result) {
+        fprintf(stderr, "post pixels: %d\n", post_result);
+        return post_result;
+    }
     esc_terminal_selection_begin(t, 0, 0, ESC_SEL_WORD);
     char *selected = esc_terminal_selection_text(t);
     if (!selected || !strstr(selected, "ESCapade"))
@@ -134,6 +233,18 @@ int main(int argc, char **argv) {
     esc_font_set_size(fonts, 24, 2);
     esc_terminal_resize(t, 30, 6);
     esc_terminal_render(t);
+    esc_terminal_selection_clear(t);
+    renderer->vt->resize(renderer->self, 920, 440);
+    post_result = check_post_pixels(t, renderer, 920, 440);
+    if (post_result) {
+        fprintf(stderr, "DPI/resize post pixels: %d\n", post_result);
+        return post_result;
+    }
+    post_result = check_aa_modes(t, renderer, ro);
+    if (post_result) {
+        fprintf(stderr, "AA/color pixels: %d\n", post_result);
+        return post_result;
+    }
     esc_terminal_attach_renderer(t, NULL);
     esc_renderer_gl_destroy(renderer);
     esc_terminal_destroy(t);
@@ -144,6 +255,6 @@ int main(int argc, char **argv) {
     eglDestroySurface(d, surface);
     eglTerminate(d);
     puts("PASS: native GL text, styles, selection, DPI, resize, shader failure/replacement and "
-         "teardown");
+         "AA on/off, linear/sRGB color, identity post pixels, shader resolution/time and teardown");
     return 0;
 }

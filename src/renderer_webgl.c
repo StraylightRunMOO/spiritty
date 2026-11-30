@@ -64,6 +64,7 @@ typedef esc_text_instance esc_webgl_text_inst;
 
 typedef struct {
     esc_renderer_opts opts;
+    float time_seconds;
     int32_t fb_w, fb_h;
 
     bool initialized;
@@ -250,7 +251,9 @@ static bool esc_webgl_ensure_scene_fbo(esc_renderer_webgl *g, int32_t w, int32_t
 
     glGenTextures(1, &g->tex_scene);
     glBindTexture(GL_TEXTURE_2D, g->tex_scene);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    // WebGL2 automatically encodes writes to an sRGB attachment and decodes samples.
+    glTexImage2D(GL_TEXTURE_2D, 0, g->opts.use_linear_blending ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+                 w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -434,6 +437,9 @@ static bool webgl_init(void *self, const esc_renderer_opts *opts) {
     GLint loc_atlas = glGetUniformLocation(g->prog_cell_text, "u_atlas");
     if (loc_atlas >= 0)
         glUniform1i(loc_atlas, 0);
+    GLint loc_aa = glGetUniformLocation(g->prog_cell_text, "u_antialias");
+    if (loc_aa >= 0)
+        glUniform1i(loc_aa, opts->antialias ? 1 : 0);
     g->text_loc_atlas_size = glGetUniformLocation(g->prog_cell_text, "u_atlas_size_px");
     if (g->text_loc_atlas_size >= 0) {
         glUniform2f(g->text_loc_atlas_size, (float)g->atlas_w_px, (float)g->atlas_h_px);
@@ -500,6 +506,7 @@ static void webgl_draw_cells(void *self, const esc_cell_batch *batch) {
     esc_renderer_webgl *g = (esc_renderer_webgl *)self;
     if (!g->in_frame || !batch || batch->cell_count == 0)
         return;
+    g->time_seconds = batch->time_seconds;
     if (batch->fonts)
         esc_font_set_metrics(batch->fonts, &g->opts.cell_width_px, &g->opts.cell_height_px, NULL);
 
@@ -587,6 +594,7 @@ static void webgl_end_frame(void *self) {
         return;
     g->in_frame = false;
 
+    glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, g->fb_w, g->fb_h);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -596,9 +604,9 @@ static void webgl_end_frame(void *self) {
     glBindTexture(GL_TEXTURE_2D, g->tex_scene);
     GLint loc;
     if ((loc = glGetUniformLocation(g->prog_post, "iResolution")) >= 0)
-        glUniform2f(loc, (float)g->fb_w, (float)g->fb_h);
+        glUniform3f(loc, (float)g->fb_w, (float)g->fb_h, 1.0f);
     if ((loc = glGetUniformLocation(g->prog_post, "iTime")) >= 0)
-        glUniform1f(loc, 0.0f);
+        glUniform1f(loc, g->time_seconds);
     glBindVertexArray(g->vao_post);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);

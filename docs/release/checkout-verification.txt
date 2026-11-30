@@ -1,4 +1,4 @@
-ESCapade 1.0.0-rc.1 — final checkout verification
+ESCapade 1.0.0-rc3 — final checkout verification
 
 /home/damus/Projects/escapade
 

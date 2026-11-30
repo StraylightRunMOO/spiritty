@@ -1,4 +1,4 @@
-# ESCapade 1.0.0-rc.1 validation
+# ESCapade 1.0.0-rc3 validation
 
 This records the original RC preparation. See [merge validation](merge-validation.md)
 for the later integration with the remote refactor branch.

@@ -35,6 +35,7 @@ TerminalWidget::TerminalWidget(int cols, int rows, float cell_w, float cell_h,
 
     esc_renderer_opts ropts{};
     ropts.fonts = fonts_;
+    ropts.antialias = true;
     ropts.framebuffer_width = fb_w_;
     ropts.framebuffer_height = fb_h_;
     ropts.device_pixel_ratio = 1.0f;

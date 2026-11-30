@@ -207,7 +207,9 @@ static void esc_handle_print_cp(esc_parser *p, uint32_t cp) {
     }
     if (t->wrap_pending || (width == 2 && t->cursor.col == cols - 1)) {
         if (t->auto_wrap) {
-            esc_buffer_line(t->buf, t->cursor.row)->wrapped = true;
+            esc_line *previous = esc_buffer_line(t->buf, t->cursor.row);
+            previous->wrapped = true;
+            previous->wrap_cols = t->wrap_pending ? cols : t->cursor.col;
             t->cursor.col = 0;
             esc_newline(t);
         }

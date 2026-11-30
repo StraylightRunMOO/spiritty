@@ -52,6 +52,7 @@ typedef struct {
     esc_memory *memory;
     bool owns_memory;
     bool wrapped;
+    int32_t wrap_cols; /* used prefix before a soft wrap (excludes wide-glyph padding) */
     esc_cell *cells; /* alignas(64) row buffer */
     int32_t cols;
     bool dirty;
@@ -93,6 +94,9 @@ esc_cell *esc_buffer_cell(esc_buffer *b, int32_t row, int32_t col);
 const esc_cell *esc_buffer_cell_const(const esc_buffer *b, int32_t row, int32_t col);
 
 bool esc_buffer_resize(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs default_attrs);
+/* Transactional main-screen reflow, including history and cursor anchors. */
+bool esc_buffer_reflow(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs def,
+                       esc_cursor *cursor, bool *pending, esc_cursor *saved);
 void esc_buffer_clear(esc_buffer *b, esc_cell_attrs default_attrs);
 void esc_buffer_clear_line(esc_buffer *b, int32_t row, esc_cell_attrs def);
 void esc_buffer_clear_range(esc_buffer *b, int32_t start_row, int32_t start_col, int32_t end_row,
@@ -195,6 +199,7 @@ struct esc_terminal {
     esc_memory *memory;
     esc_buffer *primary_buf;
     esc_cursor primary_cursor;
+    bool primary_wrap_pending;
     bool alternate_screen;
     bool wrap_pending;
     bool bracketed_paste;

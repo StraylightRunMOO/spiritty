@@ -16,7 +16,7 @@
 #include <string.h>
 
 #ifndef ESC_VERSION_STRING
-#define ESC_VERSION_STRING "1.0.0-rc.1"
+#define ESC_VERSION_STRING "1.0.0-rc3"
 #endif
 
 /* ---- Defaults ---------------------------------------------------------- */
@@ -133,6 +133,7 @@ esc_terminal *esc_terminal_create(const esc_options *opts) {
         free(t);
         return NULL;
     }
+    esc_buffer_clear(t->buf, t->default_attrs);
     t->parser = esc_parser_create(t);
     if (!t->parser) {
         esc_buffer_destroy(t->buf);
@@ -192,9 +193,16 @@ void esc_terminal_write(esc_terminal *ESC_RESTRICT t, const uint8_t *ESC_RESTRIC
 void esc_terminal_resize(esc_terminal *t, int32_t cols, int32_t rows) {
     if (!t || cols <= 0 || rows <= 0)
         return;
-    if (!esc_buffer_resize(t->buf, rows, cols, t->default_attrs))
+    if (cols == esc_buffer_cols(t->buf) && rows == esc_buffer_rows(t->buf))
         return;
-    t->wrap_pending = false;
+    if (t->alternate_screen) {
+        if (!esc_buffer_resize(t->buf, rows, cols, t->default_attrs))
+            return;
+        t->wrap_pending = false;
+    } else if (!esc_buffer_reflow(t->buf, rows, cols, esc_default_attrs_from_opts(&t->opts), &t->cursor,
+                                  &t->wrap_pending, &t->saved_cursor))
+        return;
+    esc_parser_cursor_changed(t->parser);
     esc_selmgr_clear(t->selmgr);
     t->opts.cols = cols;
     t->opts.rows = rows;
@@ -826,22 +834,25 @@ void esc_terminal_alternate(esc_terminal *t, bool enable) {
         esc_buffer *alt = esc_buffer_create(t->opts.rows, t->opts.cols, 0);
         if (!alt)
             return;
+        esc_buffer_clear(alt, t->default_attrs);
         t->primary_buf = t->buf;
         t->primary_cursor = t->cursor;
+        t->primary_wrap_pending = t->wrap_pending;
         t->buf = alt;
         t->cursor.row = t->cursor.col = 0;
     } else {
         esc_buffer_destroy(t->buf);
         t->buf = t->primary_buf;
         t->primary_buf = NULL;
-        (void)esc_buffer_resize(t->buf, t->opts.rows, t->opts.cols, t->default_attrs);
+        (void)esc_buffer_reflow(t->buf, t->opts.rows, t->opts.cols, esc_default_attrs_from_opts(&t->opts),
+                                &t->primary_cursor, &t->primary_wrap_pending, &t->saved_cursor);
         t->opts.rows = esc_buffer_rows(t->buf);
         t->opts.cols = esc_buffer_cols(t->buf);
         t->cursor = t->primary_cursor;
-        esc_terminal_move_cursor(t, t->cursor.row, t->cursor.col);
     }
     t->alternate_screen = enable;
-    t->wrap_pending = false;
+    t->wrap_pending = enable ? false : t->primary_wrap_pending;
+    esc_parser_cursor_changed(t->parser);
     esc_selmgr_clear(t->selmgr);
     esc_buffer_mark_all_dirty(t->buf);
 }

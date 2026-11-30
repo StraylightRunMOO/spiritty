@@ -15,6 +15,7 @@ in  vec4 v_bg;
 flat in uint v_flags;
 
 uniform sampler2D u_atlas;
+uniform bool u_antialias;
 #ifdef ESC_HAS_COLOR_GLYPHS
 uniform sampler2D u_atlas_color;
 #endif
@@ -57,6 +58,7 @@ void main() {
     float a = msdf_alpha();
 #else
     float a = texture(u_atlas, v_atlas_uv).r;
+    if (!u_antialias) a = step(0.5, a);
 #endif
 
     vec4 fg = v_fg;
@@ -73,13 +75,6 @@ void main() {
     }
 #endif
 
-#ifndef ESC_USE_LINEAR_BLENDING
-    if (fg.a > 0.0) {
-        fg.rgb /= fg.a;
-        fg = unlinearize(fg);
-        fg.rgb *= fg.a;
-    }
-#endif
-
+    // prepare_color already selected the working space and premultiplied fg.
     out_color = fg * a;
 }

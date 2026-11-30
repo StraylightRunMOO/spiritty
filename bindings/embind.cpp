@@ -68,6 +68,9 @@ class EscTerminalHandle {
             if (renderer_) {
                 esc_renderer_opts ropts{};
                 ropts.fonts = fonts_;
+                ropts.antialias = true;
+                ropts.use_linear_blending = true;
+                ropts.use_linear_correction = true;
                 ropts.framebuffer_width = opts.cols * 9;
                 ropts.framebuffer_height = opts.rows * 18;
                 esc_font_set_metrics(fonts_, &ropts.cell_width_px, &ropts.cell_height_px, nullptr);

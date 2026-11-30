@@ -23,7 +23,7 @@ typedef struct {
     float device_pixel_ratio;
     uint32_t atlas_size; /* 0 → backend default */
     bool premultiplied_alpha;
-    bool antialias;
+    bool antialias; /* grayscale glyph coverage; false thresholds the mask (no MSAA) */
 
     /* Specialization knobs. Backends compile distinct program variants
      * for each combination; these freeze at init() and cannot change

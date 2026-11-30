@@ -13,6 +13,7 @@ struct esc_history_record {
     rope_t *rope;
     int32_t cols;
     bool wrapped;
+    int32_t wrap_cols;
 };
 static void *esc_history_alloc(size_t n, void *u) { return memento_arena_alloc(u, n, 64); }
 static void esc_history_free(void *p, void *u) {
@@ -42,6 +43,7 @@ esc_history_record *esc_history_record_create(esc_memory *m, const esc_line *lin
     }
     h->cols = line->cols;
     h->wrapped = line->wrapped;
+    h->wrap_cols = line->wrap_cols;
     return h;
 }
 void esc_history_record_destroy(esc_memory *m, esc_history_record *h) {
@@ -60,6 +62,7 @@ bool esc_history_record_read(const esc_history_record *h, esc_line *line) {
     memcpy(line->cells, bytes.text, bytes.len);
     line->cols = h->cols;
     line->wrapped = h->wrapped;
+    line->wrap_cols = h->wrap_cols;
     return true;
 }
 int32_t esc_history_record_cols(const esc_history_record *h) { return h ? h->cols : 0; }
@@ -76,5 +79,6 @@ bool esc_history_record_update(esc_history_record *h, const esc_line *line) {
     h->rope = rope_new(&cfg, (const char *)line->cells, (size_t)line->cols * sizeof(esc_cell));
     h->cols = line->cols;
     h->wrapped = line->wrapped;
+    h->wrap_cols = line->wrap_cols;
     return h->rope != NULL;
 }

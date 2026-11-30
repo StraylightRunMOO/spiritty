@@ -1,6 +1,6 @@
 {
   "name": "escapade",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc3",
   "private": true,
   "type": "module",
   "description": "ESCapade terminal emulator — TypeScript wrapper for the WASM core.",

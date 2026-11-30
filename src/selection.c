@@ -151,7 +151,10 @@ char *esc_selmgr_text(const esc_selmgr *sm) {
         int32_t e = (r == n.end_row) ? n.end_col : cols - 1;
         /* esc_line_text_range is half-open [start, end); selection endpoints
          * are inclusive — bump end by one. */
-        char *part = esc_line_text_range(ln, s, e + 1);
+        int32_t end = e + 1;
+        if (r < n.end_row && ln->wrapped && ln->wrap_cols > 0 && end > ln->wrap_cols)
+            end = ln->wrap_cols;
+        char *part = esc_line_text_range(ln, s, end);
         if (!part)
             continue;
         size_t plen = strlen(part);

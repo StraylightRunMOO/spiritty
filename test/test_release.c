@@ -117,8 +117,9 @@ ESC_TEST(release, history_survives_width_change) {
     write_text(t, "abcdef\r\n");
     esc_terminal_resize(t, 3, 2);
     const esc_line *line = esc_buffer_scrollback_at(t->buf, 0);
-    ASSERT_EQ_INT(line->cols, 8);
-    ASSERT_EQ_INT(line->cells[5].codepoint, 'f');
+    ASSERT_EQ_INT(line->cols, 3);
+    ASSERT_EQ_INT(line->cells[2].codepoint, 'c');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 2)->codepoint, 'f');
     esc_terminal_destroy(t);
 }
 ESC_TEST(release, alternate_preserves_primary) {

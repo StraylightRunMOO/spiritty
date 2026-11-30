@@ -1,4 +1,4 @@
-# ESCapade 1.0.0-rc.1
+# ESCapade 1.0.0-rc3
 
 A C11 terminal core with OpenGL 3.3 and WebGL2 renderers, a C++17 RAII facade,
 TypeScript bindings, and a GLFW/Dear ImGui TELNET demo.
@@ -9,6 +9,19 @@ terminal columns. Optional fallback fonts are copied into an explicit ordered
 font set. Missing coverage produces a visible replacement glyph. The core's
 UTF-8 decoding, grapheme segmentation and column widths use pinned utf8proc
 Unicode data. Discretionary ligatures are disabled.
+
+Both demos enable grayscale coverage AA from the R8 glyph atlas, with linear
+texture filtering and premultiplied blending. There is no LCD/subpixel AA or
+multisample scene buffer. `esc_renderer_opts.antialias = false` thresholds glyph
+coverage for aliased text; it does not change post-process filtering. Native and
+browser demos enable linear blending with stroke-weight correction. The sRGB
+scene attachment preserves dark-color precision while its samples remain linear.
+Custom shaders sample that scene through `iChannel0` and return the same working
+space; the final pass converts linear RGB to sRGB exactly once. When linear
+blending is disabled, scene samples and shader output are already sRGB. Identity
+shaders preserve the rendered pixels, including AA, across resize and DPI changes.
+`iResolution` contains framebuffer width, height and pixel aspect (1);
+`iTime` comes from `esc_terminal_set_time` (the demos advance it each frame).
 
 ## Build and test
 
@@ -175,9 +188,16 @@ TELNET transport bridging is outside this release.
   destroy or reenter its emitting terminal. Unregister before destroying callback
   context. Cell pointers are borrowed until the next mutation. Free selection
   strings with `esc_string_free`.
+- Main-screen resize reflows soft-wrapped paragraphs across screen and history,
+  preserving explicit newlines, written spaces, cell styles, links and graphemes.
+  Wide characters stay intact; a one-column viewport retains their cluster until
+  widened. Cursor positions and the scrolled viewport are remapped; selection is
+  cleared. Height changes archive or restore rows within the history limit.
+  Alternate screens retain grid resize behavior; the primary screen reflows on return.
 - Creation returns NULL on failure. Resize commits only after all replacement
-  rows allocate; failure preserves dimensions and contents and emits no resize.
-  History allocation failure drops history capture while keeping output usable.
+  rows and retained history allocate; failure preserves dimensions, contents,
+  cursor and viewport and emits no resize. Ordinary output can drop a history
+  capture on allocation failure while keeping the live screen usable.
 - Row allocations are 64-byte aligned and Memento-owned. Halyard immutable history
   records use owned arenas; eviction recycles or releases every record. Rendering
   uses bounded glyph storage and invalidates all stale UV caches at frame boundaries

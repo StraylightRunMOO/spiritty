@@ -4,7 +4,7 @@ project(ESCapade
     LANGUAGES C CXX
 )
 
-set(ESC_VERSION_STRING "1.0.0-rc.1")
+set(ESC_VERSION_STRING "1.0.0-rc3")
 
 # ---- Standards ------------------------------------------------------------
 set(CMAKE_C_STANDARD              11)

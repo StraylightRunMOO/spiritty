@@ -133,6 +133,7 @@ void esc_line_clear(esc_line *ln, esc_cell_attrs def) {
         ln->cells[i].attrs = def;
     }
     ln->wrapped = false;
+    ln->wrap_cols = 0;
     ln->dirty = true;
 }
 
@@ -367,6 +368,7 @@ bool esc_buffer_resize(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs
             int32_t n = cols < b->cols ? cols : b->cols;
             memcpy(visible[r].cells, b->visible[r].cells, (size_t)n * sizeof(esc_cell));
             visible[r].wrapped = cols == b->cols && b->visible[r].wrapped;
+            visible[r].wrap_cols = visible[r].wrapped ? b->visible[r].wrap_cols : 0;
             if (visible[r].cells[cols - 1].width == 2)
                 esc_line_clear_range(&visible[r], cols - 1, cols, def);
         }
@@ -380,6 +382,222 @@ bool esc_buffer_resize(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs
     b->scroll_top = 0;
     b->scroll_bot = rows - 1;
     return true;
+}
+
+/* Resize is a two-pass stream over logical lines, never a flattened copy of
+ * all history. Only the bounded destination history and screen are allocated.
+ * The old buffer/cursors remain intact until every allocation succeeds. */
+typedef struct {
+    size_t source_row, row;
+    int32_t source_col, col;
+} esc_reflow_anchor;
+
+typedef struct {
+    esc_buffer *source;
+    esc_cell_attrs def;
+    int32_t cols, col;
+    size_t row, keep_start, screen_start;
+    esc_line *screen;
+    esc_scrollback *history;
+    esc_line *output;
+    esc_reflow_anchor anchors[3]; /* cursor, saved cursor, viewport top */
+} esc_reflow;
+
+static int32_t esc_line_used(const esc_line *line, esc_cell_attrs def) {
+    if (line->wrapped)
+        return line->wrap_cols > 0 && line->wrap_cols <= line->cols ? line->wrap_cols : line->cols;
+    /* Foreground alone has no visible effect on an unwritten blank. Explicit
+     * spaces retain grapheme_len, while background/decorations remain content. */
+    int32_t end = line->cols;
+    while (end > 0) {
+        const esc_cell *c = &line->cells[end - 1];
+        if (c->width != 1 || (c->codepoint && c->codepoint != ' ') || c->grapheme_len ||
+            c->uri_id || c->attrs.bg != def.bg ||
+            (c->attrs.flags & (ESC_ATTR_UNDERLINE | ESC_ATTR_STRIKETHROUGH | ESC_ATTR_REVERSE)))
+            break;
+        --end;
+    }
+    return end;
+}
+
+static bool esc_reflow_emit(esc_reflow *flow, bool wrapped) {
+    if (flow->output) {
+        esc_line *out = flow->output;
+        out->wrapped = wrapped;
+        out->wrap_cols = wrapped ? flow->col : 0;
+        if (flow->row >= flow->keep_start && flow->row < flow->screen_start) {
+            esc_history_record *record = esc_history_record_create(flow->source->memory, out);
+            if (!record)
+                return false;
+            flow->history->records[flow->history->size++] = record;
+        } else if (flow->row >= flow->screen_start && flow->screen) {
+            esc_line *dest = &flow->screen[flow->row - flow->screen_start];
+            memcpy(dest->cells, out->cells, (size_t)flow->cols * sizeof(esc_cell));
+            dest->wrapped = out->wrapped;
+            dest->wrap_cols = out->wrap_cols;
+        }
+        esc_line_clear(out, flow->def);
+    }
+    ++flow->row;
+    flow->col = 0;
+    return true;
+}
+
+static bool esc_reflow_run(esc_reflow *flow, esc_line *reader, size_t last, size_t limit) {
+    esc_buffer *b = flow->source;
+    flow->row = 0;
+    flow->col = 0;
+    int32_t read_capacity = reader->cols;
+    for (size_t r = 0; r <= last; ++r) {
+        const esc_line *line;
+        if (r < b->sb.size) {
+            reader->cols = read_capacity;
+            if (!esc_history_record_read(b->sb.records[(b->sb.head + r) % b->sb.cap], reader))
+                return false;
+            line = reader;
+        } else
+            line = &b->visible[r - b->sb.size];
+        int32_t end = esc_line_used(line, flow->def);
+        for (size_t a = 0; a < 2; ++a)
+            if (flow->anchors[a].source_row == r && flow->anchors[a].source_col > end)
+                end = flow->anchors[a].source_col;
+        for (int32_t x = 0; x <= end;) {
+            const esc_cell *cell = x < end ? &line->cells[x] : NULL;
+            int32_t original_width = cell && cell->width == 2 ? 2 : 1;
+            int32_t width =
+                cell && (cell->width == 2 || esc_unicode_width(cell->codepoint) == 2) ? 2 : 1;
+            if (width > flow->cols)
+                width = 1; /* Retain the cluster in a single-column viewport. */
+            if (cell && flow->col + width > flow->cols) {
+                if (!esc_reflow_emit(flow, true))
+                    return false;
+                if (flow->row == limit)
+                    return true;
+            }
+            for (size_t a = 0; a < 3; ++a) {
+                esc_reflow_anchor *anchor = &flow->anchors[a];
+                if (anchor->source_row == r && anchor->source_col >= x &&
+                    (anchor->source_col < x + original_width || !cell)) {
+                    anchor->row = flow->row;
+                    int32_t offset = anchor->source_col - x;
+                    anchor->col = flow->col + (offset < width ? offset : width - 1);
+                }
+            }
+            if (!cell)
+                break;
+            if (flow->output) {
+                esc_cell *dest = &flow->output->cells[flow->col];
+                *dest = *cell;
+                dest->width = (uint8_t)width;
+                if (width == 2)
+                    dest[1] = (esc_cell){.width = 0, .attrs = cell->attrs, .uri_id = cell->uri_id};
+            }
+            flow->col += width;
+            x += original_width;
+        }
+        if (!line->wrapped || r == last) {
+            if (!esc_reflow_emit(flow, false))
+                return false;
+            if (flow->row == limit)
+                return true;
+        }
+    }
+    return true;
+}
+
+bool esc_buffer_reflow(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs def,
+                       esc_cursor *cursor, bool *pending, esc_cursor *saved) {
+    if (!b || rows <= 0 || cols <= 0 || rows > 16384 || cols > 65536 ||
+        (size_t)rows * (size_t)cols > (size_t)4 * 1024 * 1024)
+        return false;
+    if (rows == b->rows && cols == b->cols)
+        return true;
+    esc_line reader = {0}, output = {0};
+    esc_scrollback history = {0};
+    esc_line *screen = NULL;
+    int32_t max_cols = b->cols;
+    for (size_t i = 0; i < b->sb.size; ++i) {
+        int32_t n = esc_history_record_cols(b->sb.records[(b->sb.head + i) % b->sb.cap]);
+        if (n > max_cols)
+            max_cols = n;
+    }
+    if (!esc_line_init_owned(&reader, max_cols, b->memory))
+        goto fail;
+    size_t last = b->sb.size + (size_t)cursor->row;
+    for (int32_t r = cursor->row + 1; r < b->rows; ++r)
+        if (esc_line_used(&b->visible[r], def))
+            last = b->sb.size + (size_t)r;
+    esc_reflow flow = {.source = b, .def = def, .cols = cols};
+    flow.anchors[0] = (esc_reflow_anchor){.source_row = b->sb.size + (size_t)cursor->row,
+                                          .source_col = cursor->col + (*pending ? 1 : 0)};
+    flow.anchors[1] = (esc_reflow_anchor){
+        .source_row = b->sb.size + (size_t)esc_clamp_i32(saved->row, 0, b->rows - 1),
+        .source_col = esc_clamp_i32(saved->col, 0, b->cols - 1)};
+    flow.anchors[2] = (esc_reflow_anchor){.source_row = b->sb.size - b->scroll_offset};
+    if (flow.anchors[1].source_row > last)
+        last = flow.anchors[1].source_row;
+    if (!esc_reflow_run(&flow, &reader, last, SIZE_MAX))
+        goto fail;
+    size_t start = flow.row > (size_t)rows ? flow.row - (size_t)rows : 0;
+    if (start > flow.anchors[0].row)
+        start = flow.anchors[0].row; /* Keep the editing cursor on screen. */
+    flow.screen_start = start;
+    flow.keep_start = start > b->sb.cap ? start - b->sb.cap : 0;
+    screen = esc_memory_alloc(b->memory, (size_t)rows * sizeof *screen);
+    if (!screen)
+        goto fail;
+    for (int32_t r = 0; r < rows; ++r) {
+        if (!esc_line_init_owned(&screen[r], cols, b->memory))
+            goto fail;
+        esc_line_clear(&screen[r], def);
+    }
+    if (!sb_init(&history, b->sb.cap, b->memory) || !esc_line_init_owned(&output, cols, b->memory))
+        goto fail;
+    esc_line_clear(&output, def);
+    flow.screen = screen;
+    flow.history = &history;
+    flow.output = &output;
+    reader.cols = max_cols;
+    if (!esc_reflow_run(&flow, &reader, last, start + (size_t)rows))
+        goto fail;
+    /* Commit after the entire retained screen/history was built successfully. */
+    for (int32_t r = 0; r < b->rows; ++r)
+        esc_line_free(&b->visible[r]);
+    esc_memory_free(b->memory, b->visible);
+    sb_free(&b->sb);
+    b->visible = screen;
+    b->sb = history;
+    b->rows = rows;
+    b->cols = cols;
+    b->scroll_top = 0;
+    b->scroll_bot = rows - 1;
+    b->scroll_offset =
+        b->scroll_offset && flow.anchors[2].row < start ? start - flow.anchors[2].row : 0;
+    if (b->scroll_offset > b->sb.size)
+        b->scroll_offset = b->sb.size;
+    esc_cursor *positions[] = {cursor, saved};
+    for (size_t i = 0; i < 2; ++i) {
+        esc_reflow_anchor anchor = flow.anchors[i];
+        positions[i]->row =
+            anchor.row < start
+                ? 0
+                : (anchor.row - start >= (size_t)rows ? rows - 1 : (int32_t)(anchor.row - start));
+        positions[i]->col = anchor.col >= cols ? cols - 1 : anchor.col;
+    }
+    *pending = flow.anchors[0].col >= cols;
+    esc_line_free(&reader);
+    esc_line_free(&output);
+    return true;
+fail:
+    if (screen) {
+        for (int32_t r = 0; r < rows; ++r)
+            esc_line_free(&screen[r]);
+        esc_memory_free(b->memory, screen);
+    }
+    sb_free(&history);
+    esc_line_free(&reader);
+    esc_line_free(&output);
+    return false;
 }
 
 void esc_buffer_clear(esc_buffer *b, esc_cell_attrs def) {
