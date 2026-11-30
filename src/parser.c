@@ -21,26 +21,27 @@
 
 /* ---- Constants ---------------------------------------------------------- */
 
-#define ESC_MAX_PARAMS       16
-#define ESC_OSC_BUF_MAX      4096
+#define ESC_MAX_PARAMS 16
+#define ESC_OSC_BUF_MAX 4096
 #define ESC_INTERMEDIATE_MAX 4
 
 /* xterm/ANSI 256-color palette (compressed from the legacy init_color_palette).
  * Index 0..15 = system colors, 16..231 = 6×6×6 cube, 232..255 = grayscale. */
 static uint32_t esc_palette_default(int idx) {
     static const uint32_t base16[16] = {
-        0x000000FFu, 0xCD0000FFu, 0x00CD00FFu, 0xCDCD00FFu,
-        0x0000EEFFu, 0xCD00CDFFu, 0x00CDCDFFu, 0xE5E5E5FFu,
-        0x7F7F7FFFu, 0xFF0000FFu, 0x00FF00FFu, 0xFFFF00FFu,
+        0x000000FFu, 0xCD0000FFu, 0x00CD00FFu, 0xCDCD00FFu, 0x0000EEFFu, 0xCD00CDFFu,
+        0x00CDCDFFu, 0xE5E5E5FFu, 0x7F7F7FFFu, 0xFF0000FFu, 0x00FF00FFu, 0xFFFF00FFu,
         0x5C5CFFFFu, 0xFF00FFFFu, 0x00FFFFFFu, 0xFFFFFFFFu,
     };
-    if (idx < 0 || idx > 255) return 0xFFFFFFFFu;
-    if (idx < 16) return base16[idx];
+    if (idx < 0 || idx > 255)
+        return 0xFFFFFFFFu;
+    if (idx < 16)
+        return base16[idx];
     if (idx < 232) {
         int i = idx - 16;
         int r = (i / 36) % 6;
-        int g = (i / 6)  % 6;
-        int b =  i       % 6;
+        int g = (i / 6) % 6;
+        int b = i % 6;
         uint32_t rv = r ? (uint32_t)(55 + 40 * r) : 0u;
         uint32_t gv = g ? (uint32_t)(55 + 40 * g) : 0u;
         uint32_t bv = b ? (uint32_t)(55 + 40 * b) : 0u;
@@ -73,30 +74,41 @@ typedef enum {
 /* ---- Parser handle ----------------------------------------------------- */
 
 struct esc_parser {
-    struct esc_terminal* owner;
+    struct esc_terminal *owner;
 
     esc_pstate state;
-    int32_t   params[ESC_MAX_PARAMS];
-    int32_t   nparams;
-    bool      param_started;        /* did we see at least one digit since last CLEAR? */
-    bool      private_csi;          /* '?' prefix */
-    char      intermediates[ESC_INTERMEDIATE_MAX + 1];
-    int32_t   nintermediates;
-    char      osc_buf[ESC_OSC_BUF_MAX];
-    int32_t   osc_len;
-    bool      osc_saw_esc;
+    int32_t params[ESC_MAX_PARAMS];
+    int32_t nparams;
+    bool param_started; /* did we see at least one digit since last CLEAR? */
+    bool private_csi;   /* '?' prefix */
+    char intermediates[ESC_INTERMEDIATE_MAX + 1];
+    int32_t nintermediates;
+    char osc_buf[ESC_OSC_BUF_MAX];
+    int32_t osc_len;
+    bool osc_saw_esc;
 
     /* UTF-8 reassembly */
-    uint32_t  utf8_cp;
-    int32_t   utf8_remaining;
+    uint32_t utf8_min;
+    uint32_t last_cp;
+    int32_t grapheme_state;
+    int32_t cluster_row, cluster_col;
+    bool has_cluster;
+    uint32_t utf8_cp;
+    int32_t utf8_remaining;
 
     /* SGR state mirrored from legacy GraphicsRendition */
     esc_cell_attrs gr;
 };
 
+static uint32_t esc_palette(const esc_parser *p, int idx) {
+    if (idx >= 0 && (size_t)idx < p->owner->opts.palette_len && p->owner->opts.palette)
+        return p->owner->opts.palette[idx];
+    return esc_palette_default(idx);
+}
+
 /* ---- Helpers ----------------------------------------------------------- */
 
-static void esc_parser_clear_pi(esc_parser* p) {
+static void esc_parser_clear_pi(esc_parser *p) {
     p->nparams = 0;
     p->param_started = false;
     p->private_csi = false;
@@ -104,23 +116,26 @@ static void esc_parser_clear_pi(esc_parser* p) {
     p->intermediates[0] = '\0';
 }
 
-static int32_t esc_parser_param(const esc_parser* p, int32_t idx, int32_t dflt) {
-    if (idx >= p->nparams) return dflt;
+static int32_t esc_parser_param(const esc_parser *p, int32_t idx, int32_t dflt) {
+    if (idx >= p->nparams)
+        return dflt;
     int32_t v = p->params[idx];
     return v <= 0 ? dflt : v;
 }
 
-static void esc_parser_add_param_digit(esc_parser* p, char c) {
+static void esc_parser_add_param_digit(esc_parser *p, char c) {
     if (!p->param_started) {
-        if (p->nparams >= ESC_MAX_PARAMS) return;
+        if (p->nparams >= ESC_MAX_PARAMS)
+            return;
         p->params[p->nparams++] = 0;
         p->param_started = true;
     }
-    int32_t* slot = &p->params[p->nparams - 1];
-    if (*slot < 100000) *slot = (*slot * 10) + (c - '0');
+    int32_t *slot = &p->params[p->nparams - 1];
+    if (*slot < 100000)
+        *slot = (*slot * 10) + (c - '0');
 }
 
-static void esc_parser_param_sep(esc_parser* p) {
+static void esc_parser_param_sep(esc_parser *p) {
     /* If we never saw a digit between separators (e.g. ";;"), record an
      * implicit zero. Otherwise just close the current param so the next
      * digit opens a fresh slot via esc_parser_add_param_digit. */
@@ -130,7 +145,7 @@ static void esc_parser_param_sep(esc_parser* p) {
     p->param_started = false;
 }
 
-static void esc_parser_add_intermediate(esc_parser* p, char c) {
+static void esc_parser_add_intermediate(esc_parser *p, char c) {
     if (p->nintermediates < ESC_INTERMEDIATE_MAX) {
         p->intermediates[p->nintermediates++] = c;
         p->intermediates[p->nintermediates] = '\0';
@@ -139,36 +154,20 @@ static void esc_parser_add_intermediate(esc_parser* p, char c) {
 
 /* ---- Cursor / scroll plumbing ------------------------------------------ */
 
-static int32_t esc_clamp_row(struct esc_terminal* t, int32_t row) {
+static int32_t esc_clamp_row(struct esc_terminal *t, int32_t row) {
     return esc_clamp_i32(row, 0, esc_buffer_rows(t->buf) - 1);
 }
-static int32_t esc_clamp_col(struct esc_terminal* t, int32_t col) {
+static int32_t esc_clamp_col(struct esc_terminal *t, int32_t col) {
     return esc_clamp_i32(col, 0, esc_buffer_cols(t->buf) - 1);
 }
 
-static void esc_cursor_set(struct esc_terminal* t, int32_t row, int32_t col) {
+static void esc_cursor_set(struct esc_terminal *t, int32_t row, int32_t col) {
+    t->wrap_pending = false;
     t->cursor.row = esc_clamp_row(t, row);
     t->cursor.col = esc_clamp_col(t, col);
 }
 
-static void esc_cursor_advance(struct esc_terminal* t) {
-    int32_t cols = esc_buffer_cols(t->buf);
-    int32_t rows = esc_buffer_rows(t->buf);
-    if (t->cursor.col + 1 < cols) {
-        t->cursor.col++;
-    } else if (t->auto_wrap) {
-        t->cursor.col = 0;
-        if (t->cursor.row + 1 < rows) {
-            t->cursor.row++;
-        } else {
-            esc_buffer_scroll_up(t->buf, 1, t->default_attrs);
-            /* row stays at last row */
-        }
-    }
-    /* else: pinned at right margin */
-}
-
-static void esc_newline(struct esc_terminal* t) {
+static void esc_newline(struct esc_terminal *t) {
     int32_t rows = esc_buffer_rows(t->buf);
     if (t->cursor.row + 1 < rows) {
         t->cursor.row++;
@@ -179,83 +178,131 @@ static void esc_newline(struct esc_terminal* t) {
 
 /* ---- Print handler ----------------------------------------------------- */
 
-static void esc_handle_print_cp(esc_parser* p, uint32_t cp) {
-    struct esc_terminal* t = p->owner;
-    if (!t || !t->buf) return;
-    esc_buffer_write_cp(t->buf, t->cursor.row, t->cursor.col, cp, p->gr);
-    esc_cursor_advance(t);
-}
-
-static void esc_handle_print(esc_parser* p, uint8_t byte) {
-    /* UTF-8 reassembly. */
-    if (p->utf8_remaining > 0) {
-        if ((byte & 0xC0) != 0x80) {
-            /* Malformed continuation; restart. */
-            p->utf8_remaining = 0;
-            p->utf8_cp = 0;
-        } else {
-            p->utf8_cp = (p->utf8_cp << 6) | (uint32_t)(byte & 0x3F);
-            if (--p->utf8_remaining == 0) {
-                esc_handle_print_cp(p, p->utf8_cp);
-                p->utf8_cp = 0;
-            }
+static void esc_handle_print_cp(esc_parser *p, uint32_t cp) {
+    esc_terminal *t = p->owner;
+    if (!t || !t->buf)
+        return;
+    bool boundary = !p->has_cluster ||
+                    (cp >= 0x20 && cp < 0x7f && p->last_cp >= 0x20 && p->last_cp < 0x7f) ||
+                    esc_unicode_break(p->last_cp, cp, &p->grapheme_state);
+    if (!boundary) {
+        esc_cell *cell = esc_buffer_cell(t->buf, p->cluster_row, p->cluster_col);
+        if (cell && cell->width && cell->grapheme_len) {
+            if (cell->grapheme_len < 16)
+                cell->combining[cell->grapheme_len++ - 1] = cp;
+            else
+                cell->combining[14] = 0xfffd;
+            esc_buffer_line(t->buf, p->cluster_row)->dirty = true;
+            p->last_cp = cp;
             return;
         }
     }
-    if (byte < 0x80) {
-        esc_handle_print_cp(p, (uint32_t)byte);
-    } else if ((byte & 0xE0) == 0xC0) {
-        p->utf8_cp = (uint32_t)(byte & 0x1F);
-        p->utf8_remaining = 1;
-    } else if ((byte & 0xF0) == 0xE0) {
-        p->utf8_cp = (uint32_t)(byte & 0x0F);
-        p->utf8_remaining = 2;
-    } else if ((byte & 0xF8) == 0xF0) {
-        p->utf8_cp = (uint32_t)(byte & 0x07);
-        p->utf8_remaining = 3;
-    } else {
-        /* invalid lead — drop */
-        p->utf8_cp = 0;
-        p->utf8_remaining = 0;
+    int width = cp < 0x7f ? 1 : esc_unicode_width(cp);
+    if (width < 1)
+        width = 1;
+    int32_t cols = esc_buffer_cols(t->buf);
+    if (width == 2 && cols < 2) {
+        cp = 0xfffd;
+        width = 1;
     }
+    if (t->wrap_pending || (width == 2 && t->cursor.col == cols - 1)) {
+        if (t->auto_wrap) {
+            esc_buffer_line(t->buf, t->cursor.row)->wrapped = true;
+            t->cursor.col = 0;
+            esc_newline(t);
+        }
+        t->wrap_pending = false;
+    }
+    if (t->insert_mode)
+        esc_buffer_insert_chars(t->buf, t->cursor.row, t->cursor.col, width, p->gr);
+    esc_buffer_write_cp(t->buf, t->cursor.row, t->cursor.col, cp, p->gr);
+    p->cluster_row = t->cursor.row;
+    p->cluster_col = t->cursor.col;
+    p->last_cp = cp;
+    p->has_cluster = true;
+    if (t->cursor.col + width >= cols) {
+        t->cursor.col = cols - 1;
+        t->wrap_pending = t->auto_wrap;
+    } else
+        t->cursor.col += width;
+}
+
+static void esc_handle_print(esc_parser *p, uint8_t byte) {
+    if (p->utf8_remaining) {
+        if ((byte & 0xc0) == 0x80) {
+            p->utf8_cp = (p->utf8_cp << 6) | (byte & 0x3f);
+            if (!--p->utf8_remaining) {
+                uint32_t cp = p->utf8_cp;
+                if (cp < p->utf8_min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+                    cp = 0xfffd;
+                esc_handle_print_cp(p, cp);
+            }
+            return;
+        }
+        p->utf8_remaining = 0;
+        esc_handle_print_cp(p, 0xfffd);
+    }
+    if (byte < 0x80)
+        esc_handle_print_cp(p, byte);
+    else if (byte >= 0xc2 && byte <= 0xdf) {
+        p->utf8_cp = byte & 31;
+        p->utf8_remaining = 1;
+        p->utf8_min = 0x80;
+    } else if (byte >= 0xe0 && byte <= 0xef) {
+        p->utf8_cp = byte & 15;
+        p->utf8_remaining = 2;
+        p->utf8_min = 0x800;
+    } else if (byte >= 0xf0 && byte <= 0xf4) {
+        p->utf8_cp = byte & 7;
+        p->utf8_remaining = 3;
+        p->utf8_min = 0x10000;
+    } else
+        esc_handle_print_cp(p, 0xfffd);
 }
 
 /* ---- C0 handlers ------------------------------------------------------- */
 
-static void esc_handle_c0(esc_parser* p, uint8_t b) {
-    struct esc_terminal* t = p->owner;
+static void esc_handle_c0(esc_parser *p, uint8_t b) {
+    struct esc_terminal *t = p->owner;
+    if (b != 0x07) {
+        t->wrap_pending = false;
+        p->has_cluster = false;
+    }
     switch (b) {
-        case 0x07: /* BEL */ {
-            esc_event ev = { .kind = ESC_EV_BELL };
-            esc_terminal_emit(t, &ev);
-            break;
-        }
-        case 0x08: /* BS */
-            if (t->cursor.col > 0) t->cursor.col--;
-            break;
-        case 0x09: /* HT */ {
-            int32_t cols = esc_buffer_cols(t->buf);
-            int32_t next = (t->cursor.col / 8 + 1) * 8;
-            t->cursor.col = next < cols ? next : cols - 1;
-            break;
-        }
-        case 0x0A: /* LF */
-        case 0x0B: /* VT */
-        case 0x0C: /* FF */
-            esc_newline(t);
-            break;
-        case 0x0D: /* CR */
-            t->cursor.col = 0;
-            break;
-        default:
-            /* Drop silently — NUL, SO/SI charset shifts, etc. */
-            break;
+    case 0x07: /* BEL */ {
+        esc_event ev = {.kind = ESC_EV_BELL};
+        esc_terminal_emit(t, &ev);
+        break;
+    }
+    case 0x08: /* BS */
+        if (t->cursor.col > 0)
+            t->cursor.col--;
+        if (esc_buffer_cell(t->buf, t->cursor.row, t->cursor.col)->width == 0 && t->cursor.col > 0)
+            --t->cursor.col;
+        break;
+    case 0x09: /* HT */ {
+        int32_t cols = esc_buffer_cols(t->buf);
+        int32_t next = (t->cursor.col / 8 + 1) * 8;
+        t->cursor.col = next < cols ? next : cols - 1;
+        break;
+    }
+    case 0x0A: /* LF */
+    case 0x0B: /* VT */
+    case 0x0C: /* FF */
+        esc_newline(t);
+        break;
+    case 0x0D: /* CR */
+        t->cursor.col = 0;
+        break;
+    default:
+        /* Drop silently — NUL, SO/SI charset shifts, etc. */
+        break;
     }
 }
 
 /* ---- SGR --------------------------------------------------------------- */
 
-static void esc_apply_sgr(esc_parser* p) {
+static void esc_apply_sgr(esc_parser *p) {
     if (p->nparams == 0) {
         /* Bare CSI m == reset */
         p->gr = (esc_cell_attrs){
@@ -313,11 +360,11 @@ static void esc_apply_sgr(esc_parser* p) {
         } else if (pv == 29) {
             p->gr.flags &= (uint16_t)~ESC_ATTR_STRIKETHROUGH;
         } else if (pv >= 30 && pv <= 37) {
-            p->gr.fg = esc_palette_default(pv - 30);
+            p->gr.fg = esc_palette(p, pv - 30);
         } else if (pv == 38) {
             /* 38;5;N or 38;2;R;G;B */
             if (i + 2 < p->nparams && p->params[i + 1] == 5) {
-                p->gr.fg = esc_palette_default(p->params[i + 2]);
+                p->gr.fg = esc_palette(p, p->params[i + 2]);
                 i += 2;
             } else if (i + 4 < p->nparams && p->params[i + 1] == 2) {
                 uint32_t r = (uint32_t)(p->params[i + 2] & 0xFF);
@@ -329,10 +376,10 @@ static void esc_apply_sgr(esc_parser* p) {
         } else if (pv == 39) {
             p->gr.fg = p->owner->opts.color_fg;
         } else if (pv >= 40 && pv <= 47) {
-            p->gr.bg = esc_palette_default(pv - 40);
+            p->gr.bg = esc_palette(p, pv - 40);
         } else if (pv == 48) {
             if (i + 2 < p->nparams && p->params[i + 1] == 5) {
-                p->gr.bg = esc_palette_default(p->params[i + 2]);
+                p->gr.bg = esc_palette(p, p->params[i + 2]);
                 i += 2;
             } else if (i + 4 < p->nparams && p->params[i + 1] == 2) {
                 uint32_t r = (uint32_t)(p->params[i + 2] & 0xFF);
@@ -344,9 +391,9 @@ static void esc_apply_sgr(esc_parser* p) {
         } else if (pv == 49) {
             p->gr.bg = p->owner->opts.color_bg;
         } else if (pv >= 90 && pv <= 97) {
-            p->gr.fg = esc_palette_default(pv - 90 + 8);
+            p->gr.fg = esc_palette(p, pv - 90 + 8);
         } else if (pv >= 100 && pv <= 107) {
-            p->gr.bg = esc_palette_default(pv - 100 + 8);
+            p->gr.bg = esc_palette(p, pv - 100 + 8);
         }
         /* unknown SGR params: ignore */
     }
@@ -354,241 +401,261 @@ static void esc_apply_sgr(esc_parser* p) {
 
 /* ---- CSI dispatch ------------------------------------------------------ */
 
-static void esc_csi_dispatch(esc_parser* p, uint8_t final_byte) {
-    struct esc_terminal* t = p->owner;
-    if (!t || !t->buf) return;
+static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
+    struct esc_terminal *t = p->owner;
+    if (!t || !t->buf)
+        return;
 
     int32_t rows = esc_buffer_rows(t->buf);
     int32_t cols = esc_buffer_cols(t->buf);
 
     switch (final_byte) {
-        case 'A': { /* CUU */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row - n, t->cursor.col);
-            break;
-        }
-        case 'B': { /* CUD */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row + n, t->cursor.col);
-            break;
-        }
-        case 'C': { /* CUF */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row, t->cursor.col + n);
-            break;
-        }
-        case 'D': { /* CUB */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row, t->cursor.col - n);
-            break;
-        }
-        case 'E': { /* CNL */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row + n, 0);
-            break;
-        }
-        case 'F': { /* CPL */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row - n, 0);
-            break;
-        }
-        case 'G': { /* CHA */
-            int32_t c = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, t->cursor.row, c - 1);
-            break;
-        }
-        case 'H': /* CUP */
-        case 'f': /* HVP */ {
-            int32_t r = esc_parser_param(p, 0, 1);
-            int32_t c = esc_parser_param(p, 1, 1);
-            esc_cursor_set(t, r - 1, c - 1);
-            break;
-        }
-        case 'J': { /* ED */
-            int32_t mode = (p->nparams == 0) ? 0 : p->params[0];
-            if (mode == 0) {
-                esc_buffer_clear_range(t->buf, t->cursor.row, t->cursor.col,
-                                      rows - 1, cols - 1, t->default_attrs);
-            } else if (mode == 1) {
-                esc_buffer_clear_range(t->buf, 0, 0,
-                                      t->cursor.row, t->cursor.col,
-                                      t->default_attrs);
-            } else if (mode == 2 || mode == 3) {
-                esc_buffer_clear(t->buf, t->default_attrs);
-                if (mode == 2) esc_cursor_set(t, 0, 0);
-            }
-            break;
-        }
-        case 'K': { /* EL */
-            int32_t mode = (p->nparams == 0) ? 0 : p->params[0];
-            esc_line* ln = esc_buffer_line(t->buf, t->cursor.row);
-            if (!ln) break;
-            /* esc_line_clear_range is half-open [start, end). */
-            if (mode == 0) {
-                esc_line_clear_range(ln, t->cursor.col, cols, t->default_attrs);
-            } else if (mode == 1) {
-                esc_line_clear_range(ln, 0, t->cursor.col + 1, t->default_attrs);
-            } else if (mode == 2) {
-                esc_line_clear(ln, t->default_attrs);
-            }
-            break;
-        }
-        case 'L': { /* IL */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_buffer_insert_lines(t->buf, t->cursor.row, n, t->default_attrs);
-            break;
-        }
-        case 'M': { /* DL */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_buffer_delete_lines(t->buf, t->cursor.row, n, t->default_attrs);
-            break;
-        }
-        case 'P': { /* DCH */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_buffer_delete_chars(t->buf, t->cursor.row, t->cursor.col, n,
+    case 'A': { /* CUU */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row - n, t->cursor.col);
+        break;
+    }
+    case 'B': { /* CUD */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row + n, t->cursor.col);
+        break;
+    }
+    case 'C': { /* CUF */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row, t->cursor.col + n);
+        break;
+    }
+    case 'D': { /* CUB */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row, t->cursor.col - n);
+        break;
+    }
+    case 'E': { /* CNL */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row + n, 0);
+        break;
+    }
+    case 'F': { /* CPL */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row - n, 0);
+        break;
+    }
+    case 'G': { /* CHA */
+        int32_t c = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, t->cursor.row, c - 1);
+        break;
+    }
+    case 'H': /* CUP */
+    case 'f': /* HVP */ {
+        int32_t r = esc_parser_param(p, 0, 1);
+        int32_t c = esc_parser_param(p, 1, 1);
+        esc_cursor_set(t, r - 1, c - 1);
+        break;
+    }
+    case 'J': { /* ED */
+        int32_t mode = (p->nparams == 0) ? 0 : p->params[0];
+        if (mode == 0) {
+            esc_buffer_clear_range(t->buf, t->cursor.row, t->cursor.col, rows - 1, cols - 1,
                                    t->default_attrs);
-            break;
+        } else if (mode == 1) {
+            esc_buffer_clear_range(t->buf, 0, 0, t->cursor.row, t->cursor.col, t->default_attrs);
+        } else if (mode == 2 || mode == 3) {
+            esc_buffer_clear(t->buf, t->default_attrs);
         }
-        case 'X': { /* ECH — erase n chars at cursor without moving */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_line* ln = esc_buffer_line(t->buf, t->cursor.row);
-            if (ln) {
-                int32_t end = t->cursor.col + n;          /* half-open */
-                if (end > cols) end = cols;
-                esc_line_clear_range(ln, t->cursor.col, end, t->default_attrs);
-            }
+        break;
+    }
+    case 'K': { /* EL */
+        int32_t mode = (p->nparams == 0) ? 0 : p->params[0];
+        esc_line *ln = esc_buffer_line(t->buf, t->cursor.row);
+        if (!ln)
             break;
+        /* esc_line_clear_range is half-open [start, end). */
+        if (mode == 0) {
+            esc_line_clear_range(ln, t->cursor.col, cols, t->default_attrs);
+        } else if (mode == 1) {
+            esc_line_clear_range(ln, 0, t->cursor.col + 1, t->default_attrs);
+        } else if (mode == 2) {
+            esc_line_clear(ln, t->default_attrs);
         }
-        case '@': { /* ICH */
-            int32_t n = esc_parser_param(p, 0, 1);
-            esc_buffer_insert_chars(t->buf, t->cursor.row, t->cursor.col, n,
-                                   t->default_attrs);
-            break;
+        break;
+    }
+    case 'L': { /* IL */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_buffer_insert_lines(t->buf, t->cursor.row, n, t->default_attrs);
+        break;
+    }
+    case 'M': { /* DL */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_buffer_delete_lines(t->buf, t->cursor.row, n, t->default_attrs);
+        break;
+    }
+    case 'P': { /* DCH */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_buffer_delete_chars(t->buf, t->cursor.row, t->cursor.col, n, t->default_attrs);
+        break;
+    }
+    case 'X': { /* ECH — erase n chars at cursor without moving */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_line *ln = esc_buffer_line(t->buf, t->cursor.row);
+        if (ln) {
+            int32_t end = t->cursor.col + n; /* half-open */
+            if (end > cols)
+                end = cols;
+            esc_line_clear_range(ln, t->cursor.col, end, t->default_attrs);
         }
-        case 'd': { /* VPA */
-            int32_t r = esc_parser_param(p, 0, 1);
-            esc_cursor_set(t, r - 1, t->cursor.col);
-            break;
-        }
-        case 'h': /* SM / DECSET */
-        case 'l': /* RM / DECRST */ {
-            bool set = (final_byte == 'h');
-            for (int32_t i = 0; i < p->nparams; ++i) {
-                int32_t v = p->params[i];
-                if (p->private_csi) {
-                    switch (v) {
-                        case 7:    t->auto_wrap     = set; break;
-                        case 25:   t->cursor_visible = set;
-                                   t->cursor.visible = set; break;
-                        case 6:    t->origin_mode   = set; break;
-                        default:   break;
-                    }
-                } else {
-                    switch (v) {
-                        case 4:    t->insert_mode = set; break;
-                        default:   break;
-                    }
+        break;
+    }
+    case '@': { /* ICH */
+        int32_t n = esc_parser_param(p, 0, 1);
+        esc_buffer_insert_chars(t->buf, t->cursor.row, t->cursor.col, n, t->default_attrs);
+        break;
+    }
+    case 'd': { /* VPA */
+        int32_t r = esc_parser_param(p, 0, 1);
+        esc_cursor_set(t, r - 1, t->cursor.col);
+        break;
+    }
+    case 'h': /* SM / DECSET */
+    case 'l': /* RM / DECRST */ {
+        bool set = (final_byte == 'h');
+        for (int32_t i = 0; i < p->nparams; ++i) {
+            int32_t v = p->params[i];
+            if (p->private_csi) {
+                switch (v) {
+                case 47:
+                case 1047:
+                case 1049:
+                    esc_terminal_alternate(t, set);
+                    p->has_cluster = false;
+                    break;
+                case 7:
+                    t->auto_wrap = set;
+                    break;
+                case 25:
+                    t->cursor_visible = set;
+                    t->cursor.visible = set;
+                    break;
+                case 6:
+                    t->origin_mode = set;
+                    break;
+                default:
+                    break;
+                }
+            } else {
+                switch (v) {
+                case 4:
+                    t->insert_mode = set;
+                    break;
+                default:
+                    break;
                 }
             }
-            break;
         }
-        case 'm': /* SGR */
-            esc_apply_sgr(p);
-            t->default_attrs = p->gr;
-            break;
-        case 'r': /* DECSTBM (ignored — single-region for now) */
-        case 's': /* DECSLRM / save cursor (ignored for left/right margin) */
-            break;
-        case 'u': /* restore cursor (ANSI.SYS) */
-            t->cursor = t->saved_cursor;
-            break;
-        case 'n': { /* DSR */
-            if (p->nparams > 0 && p->params[0] == 6) {
-                /* CPR — Cursor Position Report */
-                char rpt[32];
-                int len = snprintf(rpt, sizeof rpt, "\x1b[%d;%dR",
-                                   t->cursor.row + 1, t->cursor.col + 1);
-                if (len > 0) {
-                    esc_event ev = {
-                        .kind = ESC_EV_DATA,
-                        .as.data.bytes = (const uint8_t*)rpt,
-                        .as.data.len   = (size_t)len,
-                    };
-                    esc_terminal_emit(t, &ev);
-                }
+        break;
+    }
+    case 'm': /* SGR */
+        esc_apply_sgr(p);
+        t->default_attrs = p->gr;
+        break;
+    case 'r': /* DECSTBM (ignored — single-region for now) */
+        break;
+    case 's':
+        t->saved_cursor = t->cursor;
+        break;
+    case 'u': /* restore cursor (ANSI.SYS) */
+        t->cursor = t->saved_cursor;
+        p->gr = t->saved_cursor.attrs;
+        t->default_attrs = p->gr;
+        break;
+    case 'n': { /* DSR */
+        if (p->nparams > 0 && p->params[0] == 6) {
+            /* CPR — Cursor Position Report */
+            char rpt[32];
+            int len =
+                snprintf(rpt, sizeof rpt, "\x1b[%d;%dR", t->cursor.row + 1, t->cursor.col + 1);
+            if (len > 0) {
+                esc_event ev = {
+                    .kind = ESC_EV_DATA,
+                    .as.data.bytes = (const uint8_t *)rpt,
+                    .as.data.len = (size_t)len,
+                };
+                esc_terminal_emit(t, &ev);
             }
-            break;
         }
-        default:
-            /* Unhandled CSI final byte — drop. */
-            break;
+        break;
+    }
+    default:
+        /* Unhandled CSI final byte — drop. */
+        break;
     }
 }
 
 /* ---- ESC dispatch ------------------------------------------------------ */
 
-static void esc_esc_dispatch(esc_parser* p, uint8_t b) {
-    struct esc_terminal* t = p->owner;
+static void esc_esc_dispatch(esc_parser *p, uint8_t b) {
+    struct esc_terminal *t = p->owner;
     switch (b) {
-        case '7': /* DECSC — save cursor */
-            t->saved_cursor = t->cursor;
-            break;
-        case '8': /* DECRC — restore cursor */
-            t->cursor = t->saved_cursor;
-            break;
-        case 'D': /* IND — index */
-            esc_newline(t);
-            break;
-        case 'E': /* NEL — next line */
-            t->cursor.col = 0;
-            esc_newline(t);
-            break;
-        case 'M': /* RI — reverse index */
-            if (t->cursor.row > 0) {
-                t->cursor.row--;
-            } else {
-                esc_buffer_scroll_down(t->buf, 1, t->default_attrs);
-            }
-            break;
-        case 'c': /* RIS — full reset */
-            esc_buffer_clear(t->buf, t->default_attrs);
-            t->cursor.row = 0;
-            t->cursor.col = 0;
-            t->cursor.visible = true;
-            t->saved_cursor = t->cursor;
-            t->insert_mode = false;
-            t->auto_wrap = true;
-            t->origin_mode = false;
-            break;
-        default:
-            break;
+    case '7': /* DECSC — save cursor */
+        t->saved_cursor = t->cursor;
+        t->saved_cursor.attrs = p->gr;
+        break;
+    case '8': /* DECRC — restore cursor */
+        t->cursor = t->saved_cursor;
+        p->gr = t->saved_cursor.attrs;
+        t->default_attrs = p->gr;
+        break;
+    case 'D': /* IND — index */
+        esc_newline(t);
+        break;
+    case 'E': /* NEL — next line */
+        t->cursor.col = 0;
+        esc_newline(t);
+        break;
+    case 'M': /* RI — reverse index */
+        if (t->cursor.row > 0) {
+            t->cursor.row--;
+        } else {
+            esc_buffer_scroll_down(t->buf, 1, t->default_attrs);
+        }
+        break;
+    case 'c': /* RIS */
+        esc_terminal_reset(t);
+        break;
+    default:
+        break;
     }
 }
 
 /* ---- OSC dispatch ------------------------------------------------------ */
 
-static void esc_osc_dispatch(esc_parser* p) {
-    struct esc_terminal* t = p->owner;
+static void esc_osc_dispatch(esc_parser *p) {
+    struct esc_terminal *t = p->owner;
     /* Format: <Ps>;<Pt> */
-    if (p->osc_len == 0) return;
+    if (p->osc_len <= 0 || p->osc_len >= ESC_OSC_BUF_MAX)
+        return;
     /* Trim trailing ESC if present (we got ST as ESC \). */
     int32_t end = p->osc_len;
-    if (end > 0 && (uint8_t)p->osc_buf[end - 1] == 0x1B) end--;
+    if (end > 0 && (uint8_t)p->osc_buf[end - 1] == 0x1B)
+        end--;
     p->osc_buf[end] = '\0';
 
     /* Parse Ps */
     int32_t ps = 0;
     int32_t i = 0;
     while (i < end && p->osc_buf[i] >= '0' && p->osc_buf[i] <= '9') {
+        if (ps > 100000)
+            return;
         ps = ps * 10 + (p->osc_buf[i] - '0');
         i++;
     }
-    if (i < end && p->osc_buf[i] == ';') i++;
+    if (i < end && p->osc_buf[i] == ';')
+        i++;
 
     if (ps == 0 || ps == 1 || ps == 2) {
         /* Window title (and icon name for 0/1) */
         size_t n = (size_t)(end - i);
-        if (n >= sizeof(t->window_title)) n = sizeof(t->window_title) - 1;
+        if (n >= sizeof(t->window_title))
+            n = sizeof(t->window_title) - 1;
         memcpy(t->window_title, p->osc_buf + i, n);
         t->window_title[n] = '\0';
         esc_event ev = {
@@ -602,113 +669,180 @@ static void esc_osc_dispatch(esc_parser* p) {
 
 /* ---- State machine ----------------------------------------------------- */
 
-static void esc_transition(esc_parser* p, esc_pstate s) { p->state = s; }
+static void esc_transition(esc_parser *p, esc_pstate s) { p->state = s; }
 
-static void esc_process_byte(esc_parser* p, uint8_t b) {
+static void esc_process_byte(esc_parser *p, uint8_t b) {
+    if (b == 0x18 || b == 0x1a) {
+        p->state = ESC_PS_GROUND;
+        p->has_cluster = false;
+        p->utf8_remaining = 0;
+        return;
+    }
+    if (p->state == ESC_PS_GROUND && b < 0x20 && p->utf8_remaining) {
+        p->utf8_remaining = 0;
+        esc_handle_print_cp(p, 0xfffd);
+    }
+    if (b == 0x1b && p->state != ESC_PS_OSC_STRING && p->state != ESC_PS_DCS_ENTRY &&
+        p->state != ESC_PS_DCS_PASSTHROUGH && p->state != ESC_PS_SOS_PM_APC) {
+        p->has_cluster = false;
+        esc_parser_clear_pi(p);
+        p->state = ESC_PS_ESCAPE;
+        return;
+    }
     /* GROUND has its own fast path (most bytes are printable) */
     if (p->state == ESC_PS_GROUND) {
         if (b >= 0x20 && b != 0x7F) {
             esc_handle_print(p, b);
             return;
         }
-        if (b == 0x1B) { esc_parser_clear_pi(p); esc_transition(p, ESC_PS_ESCAPE); return; }
-        if (b <= 0x1F) { esc_handle_c0(p, b); return; }
+        if (b == 0x1B) {
+            esc_parser_clear_pi(p);
+            esc_transition(p, ESC_PS_ESCAPE);
+            return;
+        }
+        if (b <= 0x1F) {
+            esc_handle_c0(p, b);
+            return;
+        }
         return; /* DEL */
     }
 
     switch (p->state) {
-        case ESC_PS_ESCAPE:
-            if (b == 0x5B)              { esc_parser_clear_pi(p); esc_transition(p, ESC_PS_CSI_ENTRY); }
-            else if (b == 0x5D)         { p->osc_len = 0; p->osc_saw_esc = false;
-                                           esc_transition(p, ESC_PS_OSC_STRING); }
-            else if (b == 0x50)         { esc_parser_clear_pi(p); esc_transition(p, ESC_PS_DCS_ENTRY); }
-            else if (b >= 0x58 && b <= 0x5E) { esc_transition(p, ESC_PS_SOS_PM_APC); }
-            else if (b >= 0x30 && b <= 0x7E) { esc_esc_dispatch(p, b); esc_transition(p, ESC_PS_GROUND); }
-            else if (b >= 0x20 && b <= 0x2F) { esc_parser_add_intermediate(p, (char)b);
-                                                esc_transition(p, ESC_PS_ESCAPE_INTERMEDIATE); }
-            else { esc_transition(p, ESC_PS_GROUND); }
-            break;
+    case ESC_PS_ESCAPE:
+        if (b == 0x5B) {
+            esc_parser_clear_pi(p);
+            esc_transition(p, ESC_PS_CSI_ENTRY);
+        } else if (b == 0x5D) {
+            p->osc_len = 0;
+            p->osc_saw_esc = false;
+            esc_transition(p, ESC_PS_OSC_STRING);
+        } else if (b == 0x50) {
+            esc_parser_clear_pi(p);
+            esc_transition(p, ESC_PS_DCS_ENTRY);
+        } else if (b >= 0x58 && b <= 0x5E) {
+            esc_transition(p, ESC_PS_SOS_PM_APC);
+        } else if (b >= 0x30 && b <= 0x7E) {
+            esc_esc_dispatch(p, b);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b >= 0x20 && b <= 0x2F) {
+            esc_parser_add_intermediate(p, (char)b);
+            esc_transition(p, ESC_PS_ESCAPE_INTERMEDIATE);
+        } else {
+            esc_transition(p, ESC_PS_GROUND);
+        }
+        break;
 
-        case ESC_PS_ESCAPE_INTERMEDIATE:
-            if (b >= 0x40 && b <= 0x5F) { esc_esc_dispatch(p, b); esc_transition(p, ESC_PS_GROUND); }
-            else if (b >= 0x30 && b <= 0x3F) { esc_parser_add_intermediate(p, (char)b); }
-            else { esc_transition(p, ESC_PS_GROUND); }
-            break;
+    case ESC_PS_ESCAPE_INTERMEDIATE:
+        if (b >= 0x40 && b <= 0x5F) {
+            esc_esc_dispatch(p, b);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b >= 0x30 && b <= 0x3F) {
+            esc_parser_add_intermediate(p, (char)b);
+        } else {
+            esc_transition(p, ESC_PS_GROUND);
+        }
+        break;
 
-        case ESC_PS_CSI_ENTRY:
-            if (b >= 0x40 && b <= 0x7E) { esc_csi_dispatch(p, b); esc_transition(p, ESC_PS_GROUND); }
-            else if (b == 0x3F)         { p->private_csi = true; esc_transition(p, ESC_PS_CSI_PARAM); }
-            else if (b >= 0x30 && b <= 0x39) { esc_parser_add_param_digit(p, (char)b);
-                                                esc_transition(p, ESC_PS_CSI_PARAM); }
-            else if (b == 0x3B)         { esc_parser_param_sep(p); esc_transition(p, ESC_PS_CSI_PARAM); }
-            else if (b >= 0x20 && b <= 0x2F) { esc_parser_add_intermediate(p, (char)b);
-                                                esc_transition(p, ESC_PS_CSI_INTERMEDIATE); }
-            else if (b == 0x3A)         { esc_transition(p, ESC_PS_CSI_IGNORE); }
-            else                        { esc_transition(p, ESC_PS_GROUND); }
-            break;
+    case ESC_PS_CSI_ENTRY:
+        if (b >= 0x40 && b <= 0x7E) {
+            esc_csi_dispatch(p, b);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b == 0x3F) {
+            p->private_csi = true;
+            esc_transition(p, ESC_PS_CSI_PARAM);
+        } else if (b >= 0x30 && b <= 0x39) {
+            esc_parser_add_param_digit(p, (char)b);
+            esc_transition(p, ESC_PS_CSI_PARAM);
+        } else if (b == 0x3B) {
+            esc_parser_param_sep(p);
+            esc_transition(p, ESC_PS_CSI_PARAM);
+        } else if (b >= 0x20 && b <= 0x2F) {
+            esc_parser_add_intermediate(p, (char)b);
+            esc_transition(p, ESC_PS_CSI_INTERMEDIATE);
+        } else if (b == 0x3A) {
+            esc_transition(p, ESC_PS_CSI_IGNORE);
+        } else {
+            esc_transition(p, ESC_PS_GROUND);
+        }
+        break;
 
-        case ESC_PS_CSI_PARAM:
-            if (b >= 0x40 && b <= 0x7E) { esc_csi_dispatch(p, b); esc_transition(p, ESC_PS_GROUND); }
-            else if (b >= 0x30 && b <= 0x39) { esc_parser_add_param_digit(p, (char)b); }
-            else if (b == 0x3B)         { esc_parser_param_sep(p); }
-            else if (b >= 0x20 && b <= 0x2F) { esc_parser_add_intermediate(p, (char)b);
-                                                esc_transition(p, ESC_PS_CSI_INTERMEDIATE); }
-            else if (b == 0x3A)         { esc_transition(p, ESC_PS_CSI_IGNORE); }
-            else                        { esc_transition(p, ESC_PS_GROUND); }
-            break;
+    case ESC_PS_CSI_PARAM:
+        if (b >= 0x40 && b <= 0x7E) {
+            esc_csi_dispatch(p, b);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b >= 0x30 && b <= 0x39) {
+            esc_parser_add_param_digit(p, (char)b);
+        } else if (b == 0x3B) {
+            esc_parser_param_sep(p);
+        } else if (b >= 0x20 && b <= 0x2F) {
+            esc_parser_add_intermediate(p, (char)b);
+            esc_transition(p, ESC_PS_CSI_INTERMEDIATE);
+        } else if (b == 0x3A) {
+            esc_transition(p, ESC_PS_CSI_IGNORE);
+        } else {
+            esc_transition(p, ESC_PS_GROUND);
+        }
+        break;
 
-        case ESC_PS_CSI_INTERMEDIATE:
-            if (b >= 0x40 && b <= 0x7E) { esc_csi_dispatch(p, b); esc_transition(p, ESC_PS_GROUND); }
-            else if (b >= 0x20 && b <= 0x2F) { esc_parser_add_intermediate(p, (char)b); }
-            else                        { esc_transition(p, ESC_PS_GROUND); }
-            break;
+    case ESC_PS_CSI_INTERMEDIATE:
+        if (b >= 0x40 && b <= 0x7E) {
+            esc_csi_dispatch(p, b);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b >= 0x20 && b <= 0x2F) {
+            esc_parser_add_intermediate(p, (char)b);
+        } else {
+            esc_transition(p, ESC_PS_GROUND);
+        }
+        break;
 
-        case ESC_PS_CSI_IGNORE:
-            if (b >= 0x40 && b <= 0x7E) esc_transition(p, ESC_PS_GROUND);
-            break;
+    case ESC_PS_CSI_IGNORE:
+        if (b >= 0x40 && b <= 0x7E)
+            esc_transition(p, ESC_PS_GROUND);
+        break;
 
-        case ESC_PS_OSC_STRING:
-            if (b == 0x07) {                      /* BEL terminator */
+    case ESC_PS_OSC_STRING:
+        if (b == 0x07) { /* BEL terminator */
+            esc_osc_dispatch(p);
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (p->osc_saw_esc) {
+            if (b == 0x5C) { /* ST = ESC \\ */
                 esc_osc_dispatch(p);
-                esc_transition(p, ESC_PS_GROUND);
-            } else if (p->osc_saw_esc) {
-                if (b == 0x5C) {                  /* ST = ESC \\ */
-                    esc_osc_dispatch(p);
-                } /* else: malformed */
-                esc_transition(p, ESC_PS_GROUND);
-            } else if (b == 0x1B) {
-                p->osc_saw_esc = true;
-            } else if (p->osc_len < ESC_OSC_BUF_MAX - 1) {
-                p->osc_buf[p->osc_len++] = (char)b;
-            }
-            break;
+            } /* else: malformed */
+            esc_transition(p, ESC_PS_GROUND);
+        } else if (b == 0x1B) {
+            p->osc_saw_esc = true;
+        } else if (p->osc_len < ESC_OSC_BUF_MAX - 1) {
+            p->osc_buf[p->osc_len++] = (char)b;
+        }
+        break;
 
-        case ESC_PS_DCS_ENTRY:
-        case ESC_PS_DCS_PARAM:
-        case ESC_PS_DCS_INTERMEDIATE:
-        case ESC_PS_DCS_IGNORE:
-        case ESC_PS_DCS_PASSTHROUGH:
-        case ESC_PS_SOS_PM_APC:
-            /* We don't act on DCS/SOS/PM/APC sequences yet — just consume
-             * until ESC (which abandons), letting the ground-state ESC handler
-             * pick up the next sequence. */
-            if (b == 0x1B) {
-                esc_parser_clear_pi(p);
-                esc_transition(p, ESC_PS_ESCAPE);
-            }
-            break;
+    case ESC_PS_DCS_ENTRY:
+    case ESC_PS_DCS_PARAM:
+    case ESC_PS_DCS_INTERMEDIATE:
+    case ESC_PS_DCS_IGNORE:
+    case ESC_PS_DCS_PASSTHROUGH:
+    case ESC_PS_SOS_PM_APC:
+        /* We don't act on DCS/SOS/PM/APC sequences yet — just consume
+         * until ESC (which abandons), letting the ground-state ESC handler
+         * pick up the next sequence. */
+        if (b == 0x1B) {
+            esc_parser_clear_pi(p);
+            esc_transition(p, ESC_PS_ESCAPE);
+        }
+        break;
 
-        case ESC_PS_GROUND:
-            /* unreachable — handled at top */
-            break;
+    case ESC_PS_GROUND:
+        /* unreachable — handled at top */
+        break;
     }
 }
 
 /* ---- Public API -------------------------------------------------------- */
 
-esc_parser* esc_parser_create(struct esc_terminal* owner) {
-    esc_parser* p = (esc_parser*)calloc(1, sizeof *p);
-    if (!p) return NULL;
+esc_parser *esc_parser_create(struct esc_terminal *owner) {
+    esc_parser *p = esc_memory_alloc(owner->memory, sizeof *p);
+    if (!p)
+        return NULL;
     p->owner = owner;
     p->state = ESC_PS_GROUND;
     p->gr = (esc_cell_attrs){
@@ -721,18 +855,22 @@ esc_parser* esc_parser_create(struct esc_terminal* owner) {
     return p;
 }
 
-void esc_parser_destroy(esc_parser* p) {
-    free(p);
+void esc_parser_destroy(esc_parser *p) {
+    if (p)
+        esc_memory_free(p->owner->memory, p);
 }
 
-void esc_parser_reset(esc_parser* p) {
-    if (!p) return;
+void esc_parser_reset(esc_parser *p) {
+    if (!p)
+        return;
     p->state = ESC_PS_GROUND;
     esc_parser_clear_pi(p);
     p->osc_len = 0;
     p->osc_saw_esc = false;
     p->utf8_cp = 0;
     p->utf8_remaining = 0;
+    p->has_cluster = false;
+    p->grapheme_state = 0;
     p->gr = (esc_cell_attrs){
         .fg = p->owner ? p->owner->opts.color_fg : 0xFFFFFFFFu,
         .bg = p->owner ? p->owner->opts.color_bg : 0x000000FFu,
@@ -742,7 +880,47 @@ void esc_parser_reset(esc_parser* p) {
     };
 }
 
-void esc_parser_feed(esc_parser* p, const uint8_t* data, size_t len) {
-    if (!p || !data) return;
-    for (size_t i = 0; i < len; ++i) esc_process_byte(p, data[i]);
+void esc_parser_feed(esc_parser *p, const uint8_t *data, size_t len) {
+    if (!p || !data)
+        return;
+    for (size_t i = 0; i < len;) {
+        esc_terminal *t = p->owner;
+        if (p->state == ESC_PS_GROUND && !p->utf8_remaining && !t->wrap_pending &&
+            !t->insert_mode && (!p->has_cluster || (p->last_cp >= 0x20 && p->last_cp < 0x7f))) {
+            esc_line *line = esc_buffer_line(t->buf, t->cursor.row);
+            int32_t available = line->cols - t->cursor.col;
+            size_t n = 0;
+            while (n < (size_t)available && i + n < len && data[i + n] >= 0x20 &&
+                   data[i + n] < 0x7f && line->cells[t->cursor.col + (int32_t)n].width == 1) {
+                esc_cell *cell = &line->cells[t->cursor.col + (int32_t)n];
+                cell->codepoint = data[i + n];
+                cell->grapheme_len = 1;
+                cell->attrs = p->gr;
+                ++n;
+            }
+            if (n) {
+                line->dirty = true;
+                p->has_cluster = true;
+                p->grapheme_state = 0;
+                p->last_cp = data[i + n - 1];
+                p->cluster_row = t->cursor.row;
+                p->cluster_col = t->cursor.col + (int32_t)n - 1;
+                if (n == (size_t)available) {
+                    t->cursor.col = line->cols - 1;
+                    t->wrap_pending = t->auto_wrap;
+                } else
+                    t->cursor.col += (int32_t)n;
+                i += n;
+                continue;
+            }
+        }
+        esc_process_byte(p, data[i++]);
+    }
+}
+
+void esc_parser_cursor_changed(esc_parser *p) {
+    if (p) {
+        p->has_cluster = false;
+        p->grapheme_state = 0;
+    }
 }

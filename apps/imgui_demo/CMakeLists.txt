@@ -40,10 +40,17 @@ add_executable(escapade_demo
 
 # Network backend — exactly one TU.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ESC_USE_SUSPENDERS)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/prepare_suspenders.py"
+        "${suspenders_SOURCE_DIR}/include/suspenders.h" "${CMAKE_CURRENT_BINARY_DIR}/suspenders_pump.h"
+        RESULT_VARIABLE ESC_GENERATE_RESULT)
+    if(NOT ESC_GENERATE_RESULT EQUAL 0)
+        message(FATAL_ERROR "ESCapade network adapter generation failed")
+    endif()
+    target_include_directories(escapade_demo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_sources(escapade_demo PRIVATE net_suspenders.c)
-    # suspenders.h reaches into Memento's thread-local heap, so the TU
-    # that defines SUSPENDERS_IMPLEMENTATION must also define
-    # MEMENTO_IMPLEMENTATION and have memento.h on its include path.
+    # suspenders.h uses Memento on its dedicated worker; the core's
+    # memory.c provides the single allocator implementation.
     target_link_libraries(escapade_demo PRIVATE escapade_suspenders escapade_memento)
     target_compile_definitions(escapade_demo PRIVATE ESC_NET_BACKEND_SUSPENDERS=1)
 else()
@@ -90,4 +97,19 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     set_source_files_properties(${IMGUI_SOURCES} PROPERTIES
         COMPILE_FLAGS "-Wno-pedantic -Wno-cast-align -Wno-unused-parameter")
+endif()
+if(ESC_BUILD_TESTS)
+    add_executable(escapade_net_replay "${CMAKE_SOURCE_DIR}/test/net_replay.cpp")
+    target_include_directories(escapade_net_replay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(escapade_net_replay PRIVATE escapade escapade_telnetty Threads::Threads)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ESC_USE_SUSPENDERS)
+        target_sources(escapade_net_replay PRIVATE net_suspenders.c)
+        target_link_libraries(escapade_net_replay PRIVATE escapade_suspenders escapade_memento)
+    else()
+        target_sources(escapade_net_replay PRIVATE net_thread.cpp)
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME network_replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/network_replay.py"
+        $<TARGET_FILE:escapade_net_replay> "${CMAKE_CURRENT_BINARY_DIR}/network-replay.bin")
+    set_tests_properties(network_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 endif()

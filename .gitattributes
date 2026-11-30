@@ -1,0 +1,5 @@
+# Preserve upstream notices verbatim, including their whitespace.
+licenses/*.txt -whitespace
+test/fonts/*LICENSE.txt -whitespace
+# Fuzzer seeds are raw terminal byte streams, including CR/LF and NUL.
+test/fuzz/corpus/* binary

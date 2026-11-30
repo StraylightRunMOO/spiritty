@@ -1,0 +1,32 @@
+Repaired C11 baseline
+  iter 0: 0.263 s  (38.0 MB/s, 25.1 ns/byte)
+  iter 1: 0.263 s  (38.1 MB/s, 25.0 ns/byte)
+  iter 2: 0.263 s  (38.0 MB/s, 25.1 ns/byte)
+  iter 3: 0.262 s  (38.1 MB/s, 25.0 ns/byte)
+  iter 4: 0.265 s  (37.8 MB/s, 25.2 ns/byte)
+perf_smoke: best=38.1 MB/s  median=38.0 MB/s  mean=38.0 MB/s  (10 MB)
+
+Release candidate
+  iter 0: 0.271 s  (36.9 MB/s, 25.8 ns/byte)
+  iter 1: 0.261 s  (38.2 MB/s, 24.9 ns/byte)
+  iter 2: 0.268 s  (37.4 MB/s, 25.5 ns/byte)
+  iter 3: 0.262 s  (38.1 MB/s, 25.0 ns/byte)
+  iter 4: 0.260 s  (38.4 MB/s, 24.8 ns/byte)
+perf_smoke: best=38.4 MB/s  median=38.1 MB/s  mean=37.8 MB/s  (10 MB)
+
+Historical C++ baseline
+  iter 0: 0.526 s  (19.0 MB/s, 50.2 ns/byte)
+  iter 1: 0.525 s  (19.1 MB/s, 50.0 ns/byte)
+  iter 2: 0.528 s  (18.9 MB/s, 50.4 ns/byte)
+  iter 3: 0.527 s  (19.0 MB/s, 50.3 ns/byte)
+  iter 4: 0.526 s  (19.0 MB/s, 50.1 ns/byte)
+perf_smoke: best=19.1 MB/s  median=19.0 MB/s  mean=19.0 MB/s  (10 MB)
+
+Workloads
+ASCII: 0.176 s, 33.52 MiB/s, batch median=171.62 us p95=216.90 us, Memento allocations=0
+ANSI: 0.215 s, 14.66 MiB/s, batch median=212.68 us p95=234.28 us, Memento allocations=0
+Unicode: 0.240 s, 7.15 MiB/s, batch median=235.49 us p95=272.93 us, Memento allocations=0
+scrolling: 0.188 s, 3.04 MiB/s, batch median=186.53 us p95=207.68 us, Memento allocations=0
+resize: 0.136 s, 0.00 MiB/s, batch median=107.68 us p95=131.91 us, Memento allocations=25475
+render preparation unchanged: 12.41 us/frame, 1920 glyphs, shape calls=0
+render preparation changed row: shape calls=1

@@ -24,6 +24,7 @@ export interface EscTerminal extends ClassHandle {
   render(): void;
   selectionClear(): void;
   valid(): boolean;
+  resizeFramebuffer(_0: number, _1: number): void;
   resize(_0: number, _1: number): void;
   cols(): number;
   rows(): number;
@@ -32,10 +33,14 @@ export interface EscTerminal extends ClassHandle {
   selectionExtend(_0: number, _1: number): void;
   sendMouse(_0: number, _1: number, _2: number, _3: boolean): void;
   writeHeap(_0: number, _1: number): void;
+  setFontSize(_0: number, _1: number): void;
   setTime(_0: number): void;
   selectionText(): string;
   sendKey(_0: EmbindString): void;
   setCustomShader(_0: EmbindString): boolean;
+  setDataHandler(_0: any): void;
+  addFont(_0: any, _1: number): boolean;
+  fontMetrics(): any;
   write(_0: any): void;
   getCursor(): any;
 }
@@ -45,15 +50,13 @@ export type EscOptions = {
   rows: number,
   scrollbackLines: number,
   fontSize: number,
-  fontFamily: EmbindString,
   colorFg: number,
   colorBg: number,
   colorCursor: number,
   colorSelection: number,
   gpuAcceleration: boolean,
   cursorBlink: boolean,
-  cursorStyle: number,
-  customShaderPath: EmbindString
+  cursorStyle: number
 };
 
 interface EmbindModule {

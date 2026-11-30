@@ -64,13 +64,7 @@ function translateKey(ev: KeyboardEvent): string | null {
     return null;
 }
 
-export interface AttachInputArgs {
-    /** Cell metrics in CSS pixels, used to convert mouse coords → grid. */
-    cellWidthCss:  number;
-    cellHeightCss: number;
-}
-
-export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => void {
+export function attachInput(escapade: ESCapade): () => void {
     const canvas = escapade.element;
 
     // Make the canvas focusable so keydown lands here.
@@ -89,9 +83,9 @@ export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => vo
         const x = ev.clientX - rect.left;
         const y = ev.clientY - rect.top;
         const col = Math.max(0, Math.min(escapade.handle.cols() - 1,
-                                          Math.floor(x / args.cellWidthCss)));
+                                          Math.floor(x * (window.devicePixelRatio || 1) / escapade.fontMetrics().width)));
         const row = Math.max(0, Math.min(escapade.handle.rows() - 1,
-                                          Math.floor(y / args.cellHeightCss)));
+                                          Math.floor(y * (window.devicePixelRatio || 1) / escapade.fontMetrics().height)));
         return { row, col };
     };
 
@@ -123,7 +117,7 @@ export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => vo
             dragging = false;
             const text = escapade.selectionText();
             if (text.length > 0 && navigator.clipboard) {
-                void navigator.clipboard.writeText(text);
+                void navigator.clipboard.writeText(text).catch(() => { /* permission denied */ });
             }
         }
     };
@@ -132,7 +126,7 @@ export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => vo
         const text = ev.clipboardData?.getData("text/plain") ?? "";
         if (text.length > 0) {
             ev.preventDefault();
-            escapade.sendKey(text);
+            escapade.sendKey(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
         }
     };
 
@@ -141,24 +135,26 @@ export function attachInput(escapade: ESCapade, args: AttachInputArgs): () => vo
         ev.preventDefault();
         if (navigator.clipboard) {
             navigator.clipboard.readText().then(text => {
-                if (text.length > 0) escapade.sendKey(text);
+                if (text.length > 0) escapade.sendKey(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
             }).catch(() => { /* clipboard read denied; ignore. */ });
         }
     };
 
     canvas.addEventListener("keydown",     onKeyDown);
     canvas.addEventListener("mousedown",   onMouseDown);
-    canvas.addEventListener("mousemove",   onMouseMove);
-    canvas.addEventListener("mouseup",     onMouseUp);
+    window.addEventListener("mousemove",   onMouseMove);
+    window.addEventListener("mouseup",     onMouseUp);
     canvas.addEventListener("paste",       onPaste);
     canvas.addEventListener("contextmenu", onContextMenu);
 
-    return () => {
+    const detach = () => {
         canvas.removeEventListener("keydown",     onKeyDown);
         canvas.removeEventListener("mousedown",   onMouseDown);
-        canvas.removeEventListener("mousemove",   onMouseMove);
-        canvas.removeEventListener("mouseup",     onMouseUp);
+        window.removeEventListener("mousemove",   onMouseMove);
+        window.removeEventListener("mouseup",     onMouseUp);
         canvas.removeEventListener("paste",       onPaste);
         canvas.removeEventListener("contextmenu", onContextMenu);
     };
+    const unregister = escapade.onDestroy(detach);
+    return () => { unregister(); detach(); };
 }

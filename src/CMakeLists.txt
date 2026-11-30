@@ -1,6 +1,4 @@
-# ESCapade core — C11. The C++ legacy files are excluded from the build
-# during the Phase 1/2 transition; once the C port is feature-complete
-# they get deleted.
+# ESCapade core — C11, shared by native and browser consumers.
 
 include(${CMAKE_SOURCE_DIR}/cmake/EmbedShaders.cmake)
 
@@ -25,6 +23,9 @@ escapade_embed_shaders(
 )
 
 set(ESC_CORE_SOURCES
+    memory.c
+    unicode.c
+    history.c
     buffer.c
     parser.c
     selection.c
@@ -75,13 +76,13 @@ target_include_directories(escapade_core
         ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-target_include_directories(escapade_core PRIVATE "${halyard_SOURCE_DIR}/include" "${memento_SOURCE_DIR}/include")
+target_include_directories(escapade_core SYSTEM PRIVATE "${halyard_SOURCE_DIR}/include" "${memento_SOURCE_DIR}/include")
 
 target_compile_options(escapade_core PRIVATE
     $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:
         -Wall -Wextra -Wpedantic -Wshadow
         -Wstrict-aliasing=2 -Wcast-align -Wnull-dereference
-        -fno-plt
+        $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:-fno-plt>
     >
     $<$<C_COMPILER_ID:MSVC>:/W4>
 )
@@ -109,3 +110,44 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../include/escapade
 
 set_target_properties(escapade_core PROPERTIES EXPORT_NAME core)
 add_library(ESCapade::escapade ALIAS escapade)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/prepare_halyard.py"
+    "${halyard_SOURCE_DIR}/include/rope.h" "${CMAKE_CURRENT_BINARY_DIR}/halyard_owned.h"
+    RESULT_VARIABLE ESC_GENERATE_RESULT)
+if(NOT ESC_GENERATE_RESULT EQUAL 0)
+    message(FATAL_ERROR "ESCapade code generation failed")
+endif()
+target_sources(escapade_core PRIVATE "${utf8proc_SOURCE_DIR}/utf8proc.c")
+target_include_directories(escapade_core PRIVATE "${utf8proc_SOURCE_DIR}")
+target_compile_definitions(escapade_core PRIVATE UTF8PROC_STATIC)
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+    target_link_libraries(escapade_core PRIVATE Threads::Threads)
+endif()
+
+if(ESC_BUILD_FONTS)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/embed_fonts.py"
+        "${CMAKE_SOURCE_DIR}/assets/fonts" "${CMAKE_CURRENT_BINARY_DIR}/fonts_embed.h"
+        RESULT_VARIABLE ESC_GENERATE_RESULT)
+    if(NOT ESC_GENERATE_RESULT EQUAL 0)
+        message(FATAL_ERROR "ESCapade font code generation failed")
+    endif()
+    target_sources(escapade_core PRIVATE font.c text.c)
+    target_link_libraries(escapade_core PRIVATE $<BUILD_INTERFACE:freetype> $<BUILD_INTERFACE:harfbuzz>
+        $<INSTALL_INTERFACE:ESCapade::freetype> $<INSTALL_INTERFACE:ESCapade::harfbuzz>)
+    target_compile_definitions(escapade_core PUBLIC ESC_HAVE_FONTS=1)
+    install(FILES $<TARGET_FILE:freetype> $<TARGET_FILE:harfbuzz> DESTINATION lib)
+elseif(ESC_BUILD_GL_RENDERER OR EMSCRIPTEN)
+    message(FATAL_ERROR "GPU renderers require ESC_BUILD_FONTS=ON; disable GL for a headless build")
+endif()
+
+if(ESC_PROFILE)
+    target_compile_options(escapade_core PRIVATE -pg)
+    target_link_options(escapade_core INTERFACE -pg)
+endif()
+
+option(ESC_WARNINGS_AS_ERRORS "Treat core warnings as errors" OFF)
+if(ESC_WARNINGS_AS_ERRORS)
+    target_compile_options(escapade_core PRIVATE -Werror)
+endif()

@@ -48,7 +48,6 @@ const DEFAULT_OPTIONS: EscOptions = {
     rows:             24,
     scrollbackLines:  1000,
     fontSize:         14,
-    fontFamily:       "monospace",
     colorFg:          0xE0E0E0FF,
     colorBg:          0x101010FF,
     colorCursor:      0xE0E0E0FF,
@@ -56,7 +55,6 @@ const DEFAULT_OPTIONS: EscOptions = {
     gpuAcceleration:  true,
     cursorBlink:      true,
     cursorStyle:      0,
-    customShaderPath: "",
 };
 
 export interface ESCapadeArgs {
@@ -73,6 +71,9 @@ export class ESCapade {
     private readonly textEncoder = new TextEncoder();
     private rafHandle: number | null = null;
     private startTime: number;
+    private destroyed = false;
+    private observer: ResizeObserver | null = null;
+    private readonly cleanups = new Set<() => void>();
 
     private constructor(module: ESCapadeModule, term: EscTerminal, canvas: HTMLCanvasElement) {
         this.module    = module;
@@ -82,6 +83,7 @@ export class ESCapade {
     }
 
     static async create(args: ESCapadeArgs): Promise<ESCapade> {
+        if (!args.canvas.id) args.canvas.id = `escapade-${crypto.randomUUID()}`;
         const opts: EscOptions = { ...DEFAULT_OPTIONS, ...args.options };
 
         // Tell Emscripten to use this canvas for its WebGL2 context.
@@ -98,7 +100,9 @@ export class ESCapade {
             term?.delete();
             throw new Error("escapade: createTerminal returned an invalid handle");
         }
-        return new ESCapade(module, term, args.canvas);
+        const instance = new ESCapade(module, term, args.canvas);
+        instance.setFontSize(opts.fontSize, window.devicePixelRatio || 1);
+        return instance;
     }
 
     /** Underlying module — useful for direct heap access in hot paths. */
@@ -107,6 +111,36 @@ export class ESCapade {
     /** Underlying terminal handle. */
     get handle(): EscTerminal { return this.term; }
 
+    setFontSize(size: number, deviceScale = window.devicePixelRatio || 1): void {
+        this.term.setFontSize(size, deviceScale);
+        this.resizeFramebuffer();
+    }
+    addFont(bytes: Uint8Array, style: 0 | 1 | 2 | 3 = 0): boolean { return this.term.addFont(bytes, style); }
+    fontMetrics(): { width: number; height: number; baseline: number } { return this.term.fontMetrics(); }
+    onData(callback: (bytes: Uint8Array) => void): void { this.term.setDataHandler(callback); }
+    /** Register host resources to release before the WASM handle is deleted. */
+    onDestroy(cleanup: () => void): () => void {
+        if (this.destroyed) cleanup();
+        else this.cleanups.add(cleanup);
+        return () => { this.cleanups.delete(cleanup); };
+    }
+    resizeFramebuffer(): void {
+        const rect = this.canvas.getBoundingClientRect();
+        const scale = window.devicePixelRatio || 1;
+        this.canvas.width = Math.max(1, Math.round(rect.width * scale));
+        this.canvas.height = Math.max(1, Math.round(rect.height * scale));
+        this.term.resizeFramebuffer(this.canvas.width, this.canvas.height);
+    }
+    observeResize(): void {
+        this.observer?.disconnect();
+        this.observer = new ResizeObserver(() => {
+            if (this.destroyed) return;
+            this.resizeFramebuffer();
+            const metrics = this.fontMetrics();
+            this.resize(Math.max(1, Math.floor(this.canvas.width / metrics.width)), Math.max(1, Math.floor(this.canvas.height / metrics.height)));
+        });
+        this.observer.observe(this.canvas);
+    }
     /** Encode + write. For perf-critical paths use writeBytes / writeHeap. */
     write(data: string | Uint8Array): void {
         if (typeof data === "string") {
@@ -153,6 +187,7 @@ export class ESCapade {
 
     /** Begin pumping render frames. Idempotent. */
     start(): void {
+        if (this.destroyed) throw new Error("ESCapade is destroyed");
         if (this.rafHandle !== null) return;
         const tick = () => {
             this.rafHandle = requestAnimationFrame(tick);
@@ -171,7 +206,12 @@ export class ESCapade {
 
     /** Tear down the terminal and renderer. The instance is unusable after. */
     destroy(): void {
+        if (this.destroyed) return;
+        this.destroyed = true;
         this.stop();
+        this.observer?.disconnect();
+        for (const cleanup of this.cleanups) cleanup();
+        this.cleanups.clear();
         this.term.delete();
     }
 
