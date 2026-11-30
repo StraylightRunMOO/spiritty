@@ -10,10 +10,7 @@ async function main(): Promise<void> {
     const canvas = document.getElementById("escapade") as HTMLCanvasElement | null;
     if (!canvas) throw new Error("missing #escapade canvas in document");
 
-    // Size the backing store to a multiple of the cell metric so the
-    // grid lands on integer pixels. Cell metric here is the GL backend
-    // default (8x16); a follow-up commit will probe glyph metrics from
-    // the chosen font and feed them in via EscOptions.
+    // Initial CSS area; ResizeObserver derives the grid from font metrics.
     const cellW = 8;
     const cellH = 16;
     const cols  = 80;
@@ -30,7 +27,9 @@ async function main(): Promise<void> {
         options: { cols, rows, fontSize: 14 },
     });
 
-    attachInput(escapade, { cellWidthCss: cellW, cellHeightCss: cellH });
+    escapade.onData(bytes => escapade.write(bytes));
+    escapade.observeResize();
+    attachInput(escapade);
 
     escapade.write("\x1b[1;32mESCapade\x1b[0m WASM build ready.\r\n");
     escapade.write(`Version: ${escapade.version()}\r\n`);

@@ -1,7 +1,23 @@
 @PACKAGE_INIT@
+set(ESCapade_VERSION_STRING "@ESC_VERSION_STRING@")
 include(CMakeFindDependencyMacro)
+find_dependency(Threads)
 if(@ESC_BUILD_GL_RENDERER@)
     find_dependency(OpenGL)
+endif()
+if(@ESC_BUILD_FONTS@)
+    foreach(_dep freetype harfbuzz)
+        if(NOT TARGET ESCapade::${_dep})
+            add_library(ESCapade::${_dep} STATIC IMPORTED)
+            set_target_properties(ESCapade::${_dep} PROPERTIES
+                IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_STATIC_LIBRARY_PREFIX@${_dep}@CMAKE_STATIC_LIBRARY_SUFFIX@"
+                IMPORTED_LINK_INTERFACE_LANGUAGES "CXX")
+        endif()
+    endforeach()
+    set_property(TARGET ESCapade::harfbuzz PROPERTY INTERFACE_LINK_LIBRARIES ESCapade::freetype)
+    if(UNIX)
+        set_property(TARGET ESCapade::freetype PROPERTY INTERFACE_LINK_LIBRARIES m)
+    endif()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/ESCapadeTargets.cmake")
 check_required_components(ESCapade)

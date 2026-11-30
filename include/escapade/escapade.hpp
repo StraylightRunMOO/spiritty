@@ -11,6 +11,9 @@
 
 #include "escapade.h"
 #include "escapade_renderer.h"
+#ifdef ESC_HAVE_FONTS
+#include "escapade_font.h"
+#endif
 
 #include <cstring>
 #include <functional>
@@ -24,33 +27,60 @@ struct Options : public ::esc_options {
     Options() noexcept { ::esc_options_default(this); }
 };
 
+#ifdef ESC_HAVE_FONTS
+class FontSet {
+    std::shared_ptr<::esc_font_set> handle_;
+
+  public:
+    explicit FontSet(float size = 14, float scale = 1)
+        : handle_(::esc_font_set_default(size, scale), &::esc_font_set_destroy) {}
+    [[nodiscard]] bool valid() const noexcept { return bool(handle_); }
+    [[nodiscard]] ::esc_font_set *raw() const noexcept { return handle_.get(); }
+    bool add(const uint8_t *bytes, size_t len, ::esc_font_style style = ESC_FONT_REGULAR) {
+        return ::esc_font_set_add(raw(), bytes, len, style);
+    }
+    bool size(float px, float scale = 1) noexcept { return ::esc_font_set_size(raw(), px, scale); }
+};
+#endif
 class Terminal {
-public:
-    using EventCallback = std::function<void(const ::esc_event&)>;
+  public:
+    using EventCallback = std::function<void(const ::esc_event &)>;
 
     Terminal() : Terminal(Options{}) {}
 
-    explicit Terminal(const ::esc_options& opts)
+    explicit Terminal(const ::esc_options &opts)
         : handle_(::esc_terminal_create(&opts), &::esc_terminal_destroy) {}
 
-    Terminal(const Terminal&)            = delete;
-    Terminal& operator=(const Terminal&) = delete;
-    Terminal(Terminal&&) noexcept        = default;
-    Terminal& operator=(Terminal&&) noexcept = default;
+    Terminal(const Terminal &) = delete;
+    Terminal &operator=(const Terminal &) = delete;
+    Terminal(Terminal &&other) noexcept
+        : handle_(std::move(other.handle_)), callback_(std::move(other.callback_)) {
+        rebind_();
+    }
+    Terminal &operator=(Terminal &&other) noexcept {
+        if (this != &other) {
+            handle_ = std::move(other.handle_);
+            callback_ = std::move(other.callback_);
+            rebind_();
+        }
+        return *this;
+    }
 
     [[nodiscard]] bool valid() const noexcept { return handle_ != nullptr; }
-    [[nodiscard]] ::esc_terminal* raw() const noexcept { return handle_.get(); }
+    [[nodiscard]] ::esc_terminal *raw() const noexcept { return handle_.get(); }
 
     void write(std::string_view bytes) noexcept {
-        ::esc_terminal_write(handle_.get(),
-                            reinterpret_cast<const uint8_t*>(bytes.data()),
-                            bytes.size());
+        ::esc_terminal_write(handle_.get(), reinterpret_cast<const uint8_t *>(bytes.data()),
+                             bytes.size());
     }
 
-    void resize(int cols, int rows) noexcept {
-        ::esc_terminal_resize(handle_.get(), cols, rows);
-    }
+    void resize(int cols, int rows) noexcept { ::esc_terminal_resize(handle_.get(), cols, rows); }
 
+#ifdef ESC_HAVE_FONTS
+    void fonts(const FontSet &fonts) noexcept {
+        ::esc_terminal_set_fonts(handle_.get(), fonts.raw());
+    }
+#endif
     void clear() noexcept { ::esc_terminal_clear(handle_.get()); }
     void reset() noexcept { ::esc_terminal_reset(handle_.get()); }
     void render() noexcept { ::esc_terminal_render(handle_.get()); }
@@ -58,7 +88,7 @@ public:
     [[nodiscard]] int cols() const noexcept { return ::esc_terminal_cols(handle_.get()); }
     [[nodiscard]] int rows() const noexcept { return ::esc_terminal_rows(handle_.get()); }
 
-    void attach_renderer(::esc_renderer* r) noexcept {
+    void attach_renderer(::esc_renderer *r) noexcept {
         ::esc_terminal_attach_renderer(handle_.get(), r);
     }
 
@@ -68,8 +98,9 @@ public:
     }
 
     [[nodiscard]] std::string selection_text() const {
-        char* raw = ::esc_terminal_selection_text(handle_.get());
-        if (!raw) return {};
+        char *raw = ::esc_terminal_selection_text(handle_.get());
+        if (!raw)
+            return {};
         std::string out(raw);
         ::esc_string_free(raw);
         return out;
@@ -80,14 +111,18 @@ public:
         return ::esc_terminal_set_custom_shader(handle_.get(), z.c_str());
     }
 
-private:
-    static void trampoline_(const ::esc_event* ev, void* user) {
-        auto* self = static_cast<Terminal*>(user);
-        if (self && self->callback_) self->callback_(*ev);
+  private:
+    void rebind_() noexcept {
+        ::esc_terminal_set_event_cb(handle_.get(), &Terminal::trampoline_, this);
+    }
+    static void trampoline_(const ::esc_event *ev, void *user) {
+        auto *self = static_cast<Terminal *>(user);
+        if (self && self->callback_)
+            self->callback_(*ev);
     }
 
     using Handle = std::unique_ptr<::esc_terminal, decltype(&::esc_terminal_destroy)>;
-    Handle        handle_{nullptr, &::esc_terminal_destroy};
+    Handle handle_{nullptr, &::esc_terminal_destroy};
     EventCallback callback_;
 };
 

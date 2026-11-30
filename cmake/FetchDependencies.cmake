@@ -2,6 +2,9 @@
 # Pin to commit SHAs (not tags) so builds are reproducible.
 
 include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 # ---------------------------------------------------------------------------
 # nlohmann/json — config files (kept from original).
@@ -9,7 +12,7 @@ include(FetchContent)
 FetchContent_Declare(
     nlohmann_json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG        v3.11.3
+    GIT_TAG        9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03
 )
 
 # ---------------------------------------------------------------------------
@@ -27,7 +30,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     memento
     GIT_REPOSITORY https://github.com/StraylightRunMOO/memento.git
-    GIT_TAG        c11c45ff38d06f3023923a157a8d1bd0bd350b4b # master @ 2026-05-01
+    GIT_TAG        5d61027fe061675b2945d6c5ae9a8c465cb16ada # v3.1.1 (peeled tag)
 )
 
 # ---------------------------------------------------------------------------
@@ -47,7 +50,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     suspenders
     GIT_REPOSITORY https://github.com/StraylightRunMOO/suspenders.h.git
-    GIT_TAG        master # TODO: pin to commit SHA when first integrated
+    GIT_TAG        e7dd9c53590ec4c75ec72ae84928c6fc3acad809
 )
 
 # ---------------------------------------------------------------------------
@@ -57,7 +60,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.91.5
+    GIT_TAG        f401021d5a5d56fe2304056c391e78f81c8d4b8f
 )
 
 # ---------------------------------------------------------------------------
@@ -79,7 +82,7 @@ endif()
 FetchContent_Declare(
     glfw
     GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG        3.4
+    GIT_TAG        7b6aead9fb88b3623e3b3725ebb42670cbe4c579
 )
 
 # ---------------------------------------------------------------------------
@@ -123,7 +126,7 @@ target_include_directories(escapade_memento INTERFACE
 )
 
 add_library(escapade_telnetty INTERFACE)
-target_include_directories(escapade_telnetty INTERFACE
+target_include_directories(escapade_telnetty SYSTEM INTERFACE
     "${telnetty_SOURCE_DIR}/include"
 )
 
@@ -166,4 +169,38 @@ if(ESC_FETCH_SHADERS)
         FetchContent_Populate(ghostty_shaders)
     endif()
     set(ESC_GHOSTTY_SHADERS_DIR "${ghostty_shaders_SOURCE_DIR}" CACHE INTERNAL "")
+endif()
+
+FetchContent_Declare(utf8proc
+    URL https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.9.0
+    URL_HASH SHA256=18c1626e9fc5a2e192311e36b3010bfc698078f692888940f1fa150547abb0c1)
+FetchContent_GetProperties(utf8proc)
+if(NOT utf8proc_POPULATED)
+    FetchContent_Populate(utf8proc)
+endif()
+
+if(ESC_BUILD_FONTS)
+    set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+    set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+    set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+    set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+    set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+    set(FT_ENABLE_ERROR_STRINGS ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(freetype
+        URL https://codeload.github.com/freetype/freetype/tar.gz/42608f77f20749dd6ddc9e0536788eaad70ea4b5
+        URL_HASH SHA256=68ce87bb59ea209eb7350f41a94a27519ce16b37011b475a1e62d4abee154b66)
+    set(HB_BUILD_UTILS OFF CACHE BOOL "" FORCE)
+    set(HB_BUILD_SUBSET OFF CACHE BOOL "" FORCE)
+    set(HB_HAVE_FREETYPE ON CACHE BOOL "" FORCE)
+    set(HB_HAVE_GLIB OFF CACHE BOOL "" FORCE)
+    set(HB_HAVE_ICU OFF CACHE BOOL "" FORCE)
+    set(HB_HAVE_GOBJECT OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(harfbuzz
+        URL https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/9ef44a2d67ac870c1f7f671f6dc98d08a2579865
+        URL_HASH SHA256=c82a779d9144c383f23f9d7cc8125e96ec90b137be767a9cc9c47a32502b15fb)
+    FetchContent_MakeAvailable(freetype)
+    set(FREETYPE_INCLUDE_DIRS "${freetype_SOURCE_DIR}/include;${freetype_BINARY_DIR}/include" CACHE STRING "" FORCE)
+    set(FREETYPE_LIBRARY freetype CACHE STRING "" FORCE)
+    set(FREETYPE_LIBRARIES freetype)
+    FetchContent_MakeAvailable(harfbuzz)
 endif()

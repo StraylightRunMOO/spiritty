@@ -27,7 +27,9 @@ option(ESC_BUILD_TESTS      "Build the test suite"              OFF)
 option(ESC_BUILD_IMGUI_DEMO "Build the GLFW + ImGui demo"       OFF)
 option(ESC_BUILD_WASM       "Build Embind bindings + WASM core" OFF)
 option(ESC_FETCH_SHADERS    "Fetch the ghostty-shaders pack"    OFF)
+option(ESC_BUILD_FONTS "Build FreeType/HarfBuzz font rendering" ON)
 option(ESC_FUZZ             "Build libFuzzer harnesses"         OFF)
+option(ESC_PROFILE          "Instrument core for gprof"         OFF)
 
 if(EMSCRIPTEN)
     set(_default_gl OFF)
@@ -99,3 +101,6 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ESCapadeConfigVers
 install(EXPORT ESCapadeTargets NAMESPACE ESCapade:: DESTINATION lib/cmake/ESCapade)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ESCapadeConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/ESCapadeConfigVersion.cmake" DESTINATION lib/cmake/ESCapade)
+install(DIRECTORY licenses/ DESTINATION share/licenses/ESCapade)
+install(FILES LICENSE DESTINATION share/licenses/ESCapade)
+install(FILES assets/fonts/OFL.txt DESTINATION share/licenses/ESCapade RENAME ObelMono-OFL.txt)

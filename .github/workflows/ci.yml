@@ -1,0 +1,54 @@
+name: ESCapade
+on: [push, pull_request]
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+        suspenders: [ON, OFF]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgl-dev libegl-dev liburing-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev clang-tidy
+      - run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.compiler }} -DCMAKE_CXX_COMPILER=${{ matrix.compiler == 'gcc' && 'g++' || 'clang++' }} -DCMAKE_BUILD_TYPE=Release -DESC_WARNINGS_AS_ERRORS=ON -DESC_BUILD_TESTS=ON -DESC_BUILD_IMGUI_DEMO=ON -DESC_USE_SUSPENDERS=${{ matrix.suspenders }}
+      - run: cmake --build build -j2
+      - run: ctest --test-dir build --output-on-failure
+      - run: python3 tools/static_analysis.py build
+        if: matrix.compiler == 'clang' && matrix.suspenders == 'OFF'
+      - run: clang-tidy -p build --warnings-as-errors='*' src/{buffer,parser,terminal,selection}.c
+        if: matrix.compiler == 'clang' && matrix.suspenders == 'OFF'
+      - run: cmake --install build --prefix /tmp/esc-install && python3 tools/check_install.py /tmp/esc-install
+  sanitize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DESC_BUILD_GL_RENDERER=OFF -DESC_BUILD_TESTS=ON -DESC_FUZZ=ON -DCMAKE_C_FLAGS='-fsanitize=address,undefined,fuzzer-no-link' -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined,fuzzer-no-link' -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined'
+      - run: cmake --build build -j2
+      - run: ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir build --output-on-failure
+      - run: python3 tools/run_fuzz.py build 30
+  macos:
+    strategy:
+      matrix:
+        os: [macos-14, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DESC_BUILD_TESTS=ON -DESC_BUILD_IMGUI_DEMO=ON -DESC_USE_SUSPENDERS=OFF -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build -j2 && ctest --test-dir build --output-on-failure
+  wasm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '5.0.7'
+      - run: npm ci --prefix ts
+      - run: emcmake cmake -S . -B build-wasm -DESC_BUILD_WASM=ON -DESC_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
+      - run: PATH=$PWD/ts/node_modules/.bin:$PATH cmake --build build-wasm -j2
+      - run: npm run build --prefix ts
+      - run: cd ts && npx playwright install --with-deps chromium
+      - run: npm run dev --prefix ts -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
+      - run: node tools/browser_smoke.cjs

@@ -4,6 +4,7 @@
 # entry point is in `test_main.c`.
 
 set(ESC_TEST_SOURCES
+    test_release.c
     test_main.c
     test_buffer.c
     test_parser.c
@@ -50,3 +51,40 @@ set_target_properties(escapade_perf_smoke PROPERTIES
     C_EXTENSIONS        OFF
 )
 target_link_libraries(escapade_perf_smoke PRIVATE escapade)
+if(ESC_BUILD_FONTS)
+    target_sources(escapade_tests PRIVATE test_font.c)
+endif()
+add_executable(escapade_facade_test test_facade.cpp)
+target_link_libraries(escapade_facade_test PRIVATE escapade)
+target_compile_options(escapade_facade_test PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME escapade_facade_test COMMAND escapade_facade_test)
+if(ESC_FUZZ)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "ESC_FUZZ requires Clang libFuzzer")
+    endif()
+    foreach(_fuzz parser terminal)
+        add_executable(${_fuzz}_fuzz fuzz/${_fuzz}_fuzz.c)
+        target_link_libraries(${_fuzz}_fuzz PRIVATE escapade)
+        target_compile_options(${_fuzz}_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_options(${_fuzz}_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+    endforeach()
+endif()
+if(ESC_BUILD_GL_RENDERER AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(OpenGL REQUIRED)
+    find_library(ESC_EGL_LIBRARY EGL)
+    if(ESC_EGL_LIBRARY)
+        add_executable(escapade_render_smoke render_smoke.c)
+        target_compile_definitions(escapade_render_smoke PRIVATE ESC_HAVE_GL=1 ESC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+        target_link_libraries(escapade_render_smoke PRIVATE escapade ${ESC_EGL_LIBRARY} OpenGL::GL)
+        add_test(NAME native_render COMMAND escapade_render_smoke)
+        set_tests_properties(native_render PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1")
+        if(EXISTS "/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+            set_property(TEST native_render APPEND PROPERTY ENVIRONMENT
+                "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+        endif()
+    endif()
+endif()
+target_compile_definitions(escapade_tests PRIVATE ESC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_executable(escapade_workload_bench workload_bench.c)
+target_include_directories(escapade_workload_bench PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(escapade_workload_bench PRIVATE escapade)
