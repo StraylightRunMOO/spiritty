@@ -36,6 +36,13 @@ class TerminalWidget {
     /** Forward a UTF-8 string to the peer. */
     void send_input(const char *utf8, size_t len);
 
+    void paste(const char *text, size_t len) { esc_terminal_send_paste(term_, text, len); }
+    int mouse_mode() const { return esc_terminal_mouse_mode(term_); }
+    void send_mouse(int row, int col, int button, bool pressed) {
+        esc_terminal_send_mouse(term_, row, col, button, pressed);
+    }
+    void scroll_lines(int delta) { esc_terminal_scroll_by(term_, delta); }
+
     /** Update grid + framebuffer size; pushes NAWS to the peer and resizes
      *  the renderer's scene FBO. */
     void resize(int cols, int rows, int fb_w, int fb_h);
@@ -83,6 +90,7 @@ class TerminalWidget {
     const char *backend_name() const { return ::net_backend_name(); }
 
   private:
+    static void on_event_thunk(const esc_event *event, void *user);
     static void on_bytes_thunk(const uint8_t *bytes, size_t len, void *user);
 
     esc_font_set *fonts_ = nullptr;

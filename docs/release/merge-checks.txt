@@ -1,0 +1,62 @@
+Clang CTest
+Internal ctest changing into directory: /home/damus/Projects/escapade/build-final
+Test project /home/damus/Projects/escapade/build-final
+    Start 1: escapade_tests
+1/4 Test #1: escapade_tests ...................   Passed    0.86 sec
+    Start 2: escapade_facade_test
+2/4 Test #2: escapade_facade_test .............   Passed    0.02 sec
+    Start 3: native_render
+3/4 Test #3: native_render ....................   Passed    0.26 sec
+    Start 4: network_replay
+4/4 Test #4: network_replay ...................   Passed    0.34 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   1.48 sec
+
+GCC/thread CTest
+Internal ctest changing into directory: /home/damus/Projects/escapade/build-merge-gcc
+Test project /home/damus/Projects/escapade/build-merge-gcc
+    Start 1: escapade_tests
+1/4 Test #1: escapade_tests ...................   Passed    0.76 sec
+    Start 2: escapade_facade_test
+2/4 Test #2: escapade_facade_test .............   Passed    0.02 sec
+    Start 3: native_render
+3/4 Test #3: native_render ....................   Passed    0.19 sec
+    Start 4: network_replay
+4/4 Test #4: network_replay ...................   Passed    0.37 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   1.34 sec
+
+ASan/UBSan/LeakSanitizer
+Internal ctest changing into directory: /tmp/esc-merge-san
+Test project /tmp/esc-merge-san
+    Start 1: escapade_tests
+1/2 Test #1: escapade_tests ...................   Passed    0.82 sec
+    Start 2: escapade_facade_test
+2/2 Test #2: escapade_facade_test .............   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.85 sec
+
+Browser
+PASS: WebGL boot, keyboard echo, Unicode selection, copied fallback fonts, styles, shader replacement, DPI, clipboard, mobile viewport, remote terminal controls, wheel history, font replacement, destruction; no app errors
+
+Native GUI
+PASS: actual GLFW/ImGui window, keyboard to TCP peer, mouse drag, clipboard copy/paste, resize, normal close
+
+Installed consumers
+PASS: installed C and C++ consumers
+
+Clang-Tidy
+[1/4] Processing file /home/damus/Projects/escapade/src/buffer.c.
+[2/4] Processing file /home/damus/Projects/escapade/src/parser.c.
+[3/4] Processing file /home/damus/Projects/escapade/src/terminal.c.
+[4/4] Processing file /home/damus/Projects/escapade/src/selection.c.
+
+Fuzzing
+Done 4561 runs in 31 second(s)
+Done 2094 runs in 31 second(s)

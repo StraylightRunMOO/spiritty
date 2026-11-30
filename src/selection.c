@@ -36,7 +36,7 @@ static esc_selection esc_sel_normalized(const esc_selection *s) {
 
 static void esc_word_boundaries(struct esc_terminal *t, int32_t row, int32_t col,
                                 int32_t *out_start, int32_t *out_end) {
-    const esc_line *ln = esc_buffer_line_const(t->buf, row);
+    const esc_line *ln = esc_buffer_view_line(t->buf, row);
     int32_t cols = esc_buffer_cols(t->buf);
     if (!ln || cols == 0 || col < 0 || col >= cols) {
         *out_start = col;
@@ -144,7 +144,7 @@ char *esc_selmgr_text(const esc_selmgr *sm) {
     out[0] = '\0';
 
     for (int32_t r = n.start_row; r <= n.end_row; ++r) {
-        const esc_line *ln = esc_buffer_line_const(sm->owner->buf, r);
+        const esc_line *ln = esc_buffer_view_line(sm->owner->buf, r);
         if (!ln)
             continue;
         int32_t s = (r == n.start_row) ? n.start_col : 0;

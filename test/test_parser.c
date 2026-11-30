@@ -253,3 +253,156 @@ ESC_TEST(parser, malformed_csi_returns_to_ground) {
     ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'X');
     esc_terminal_destroy(t);
 }
+
+/* ---- Alt-screen (DECSET 1049) ----------------------------------------- */
+
+ESC_TEST(parser, decset_1049_saves_and_restores_cursor) {
+    esc_terminal* t = mk_term(10, 10);
+    feed(t, "\x1b[5;7H");            /* row 4, col 6 (0-based 4,6) */
+    feed(t, "\x1b[?1049h");          /* enter alt, save cursor, home */
+    int32_t r, c; esc_terminal_get_cursor(t, &r, &c);
+    ASSERT_EQ_INT(r, 0);
+    ASSERT_EQ_INT(c, 0);
+    feed(t, "\x1b[?1049l");          /* leave alt, restore cursor */
+    esc_terminal_get_cursor(t, &r, &c);
+    ASSERT_EQ_INT(r, 4);
+    ASSERT_EQ_INT(c, 6);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, decset_1049_isolates_screens) {
+    esc_terminal* t = mk_term(10, 3);
+    feed(t, "AAA");                  /* primary row 0 = "AAA" */
+    feed(t, "\x1b[?1049h");          /* enter alt; alt is blank */
+    /* Alt cell (0,0) should be empty (space or zero), not 'A'. */
+    ASSERT_NE_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'A');
+    feed(t, "BBB");                  /* alt row 0 = "BBB" */
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'B');
+    feed(t, "\x1b[?1049l");          /* leave alt */
+    /* Primary unchanged — "AAA" still at row 0. */
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'A');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 2)->codepoint, (uint32_t)'A');
+    esc_terminal_destroy(t);
+}
+
+/* ---- DECSTBM scroll region -------------------------------------------- */
+
+ESC_TEST(parser, decstbm_homes_cursor) {
+    esc_terminal* t = mk_term(10, 10);
+    feed(t, "\x1b[5;5H");
+    feed(t, "\x1b[3;8r");            /* region rows 3..8, cursor homes */
+    int32_t r, c; esc_terminal_get_cursor(t, &r, &c);
+    ASSERT_EQ_INT(r, 0);
+    ASSERT_EQ_INT(c, 0);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, decstbm_scrolls_only_region) {
+    esc_terminal* t = mk_term(5, 5);
+    /* Fill rows 0..4 with row-marker letters A..E. */
+    feed(t, "A\r\nB\r\nC\r\nD\r\nE");
+    /* Region rows 3..5 (1-based) = internal rows 2..4. */
+    feed(t, "\x1b[3;5r");
+    /* Move to last row of region, feed LF → region scrolls up; rows 0/1
+     * (A, B) must remain intact. */
+    feed(t, "\x1b[5;1H\n");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'A');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 1, 0)->codepoint, (uint32_t)'B');
+    /* Row 2 of screen (top of region) was 'C' — now 'D' after scroll. */
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 2, 0)->codepoint, (uint32_t)'D');
+    esc_terminal_destroy(t);
+}
+
+/* ---- CJK wide cells --------------------------------------------------- */
+
+ESC_TEST(parser, cjk_hiragana_occupies_two_cells) {
+    esc_terminal* t = mk_term(10, 1);
+    /* あ = U+3042 (Hiragana A) — 3 UTF-8 bytes. */
+    feed(t, "\xE3\x81\x82");
+    const esc_cell* c0 = esc_terminal_cell_at(t, 0, 0);
+    const esc_cell* c1 = esc_terminal_cell_at(t, 0, 1);
+    ASSERT_EQ_INT(c0->codepoint, 0x3042u);
+    ASSERT_EQ_INT(c0->width,     2);
+    /* Continuation cell: width 0, codepoint 0. */
+    ASSERT_EQ_INT(c1->codepoint, 0u);
+    ASSERT_EQ_INT(c1->width,     0);
+    int32_t r, c; esc_terminal_get_cursor(t, &r, &c);
+    ASSERT_EQ_INT(r, 0);
+    ASSERT_EQ_INT(c, 2);         /* cursor advanced by TWO */
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, cjk_wide_wraps_at_right_margin) {
+    esc_terminal* t = mk_term(3, 3);
+    /* 2 narrow chars at cols 0 and 1 leave only col 2. A wide char at
+     * col 2 doesn't fit, must wrap. Row 0 col 2 becomes blank, wide
+     * lands at row 1 col 0. */
+    feed(t, "ab");
+    feed(t, "\xE3\x81\x82");     /* あ */
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'a');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->codepoint, (uint32_t)'b');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 2)->codepoint, (uint32_t)' ');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 1, 0)->codepoint, 0x3042u);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 1, 0)->width,     2);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 1, 1)->width,     0);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, cjk_cjk_unified_ideograph) {
+    esc_terminal* t = mk_term(5, 1);
+    /* 美 = U+7F8E (CJK Unified) — 3 UTF-8 bytes 0xE7 0xBE 0x8E */
+    feed(t, "\xE7\xBE\x8E");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, 0x7F8Eu);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->width,     2);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, cjk_narrow_over_wide_left_clears_continuation) {
+    esc_terminal* t = mk_term(5, 1);
+    /* Write 'あ' at col 0 — occupies cols 0..1. */
+    feed(t, "\xE3\x81\x82");
+    /* Cursor is now at col 2. Move to col 0 and write 'X'. The
+     * continuation at col 1 must become a plain space, not stay as
+     * a width-0 orphan. */
+    feed(t, "\x1b[1;1HX");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)'X');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->width,     1);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->codepoint, (uint32_t)' ');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->width,     1);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, cjk_narrow_over_wide_right_clears_leader) {
+    esc_terminal* t = mk_term(5, 1);
+    /* Write 'あ' at col 0 — occupies cols 0..1. */
+    feed(t, "\xE3\x81\x82");
+    /* Move to col 1 (the continuation cell) and write 'X'. The leader
+     * 'あ' at col 0 is now orphaned — must become a plain space. */
+    feed(t, "\x1b[1;2HX");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, (uint32_t)' ');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->width,     1);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->codepoint, (uint32_t)'X');
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->width,     1);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, emoji_is_wide) {
+    esc_terminal* t = mk_term(5, 1);
+    /* U+1F600 😀 = 4-byte UTF-8 F0 9F 98 80 */
+    feed(t, "\xF0\x9F\x98\x80");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, 0x1F600u);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->width,     2);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 1)->width,     0);
+    int32_t r, c; esc_terminal_get_cursor(t, &r, &c);
+    ASSERT_EQ_INT(c, 2);
+    esc_terminal_destroy(t);
+}
+
+ESC_TEST(parser, regional_indicator_is_wide) {
+    esc_terminal* t = mk_term(5, 1);
+    /* U+1F1F8 🇸 regional-indicator-letter-S = F0 9F 87 B8 */
+    feed(t, "\xF0\x9F\x87\xB8");
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->codepoint, 0x1F1F8u);
+    ASSERT_EQ_INT(esc_terminal_cell_at(t, 0, 0)->width,     2);
+    esc_terminal_destroy(t);
+}

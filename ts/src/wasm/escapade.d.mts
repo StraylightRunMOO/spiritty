@@ -19,11 +19,15 @@ export interface ClassHandle {
   clone(): this;
 }
 export interface EscTerminal extends ClassHandle {
+  scrollHome(): void;
+  scrollEnd(): void;
   clear(): void;
   reset(): void;
   render(): void;
   selectionClear(): void;
   valid(): boolean;
+  mouseMode(): number;
+  scrollLines(_0: number): void;
   resizeFramebuffer(_0: number, _1: number): void;
   resize(_0: number, _1: number): void;
   cols(): number;
@@ -32,12 +36,28 @@ export interface EscTerminal extends ClassHandle {
   selectionBegin(_0: number, _1: number, _2: number): void;
   selectionExtend(_0: number, _1: number): void;
   sendMouse(_0: number, _1: number, _2: number, _3: boolean): void;
+  scrollOffset(): number;
+  scrollMax(): number;
+  scrollTo(_0: number): void;
+  setPaletteEntry(_0: number, _1: number): void;
+  getPaletteEntry(_0: number): number;
+  setColor(_0: number, _1: number): void;
+  getColor(_0: number): number;
   writeHeap(_0: number, _1: number): void;
+  cellWidth(): number;
+  cellHeight(): number;
   setFontSize(_0: number, _1: number): void;
   setTime(_0: number): void;
+  sendPaste(_0: EmbindString): void;
+  uriAt(_0: number, _1: number): string;
   selectionText(): string;
   sendKey(_0: EmbindString): void;
   setCustomShader(_0: EmbindString): boolean;
+  setEventCb(_0: any): void;
+  scrollInfo(): any;
+  setPalette(_0: any): void;
+  getPalette(): any;
+  loadFont(_0: any, _1: number): boolean;
   setDataHandler(_0: any): void;
   addFont(_0: any, _1: number): boolean;
   fontMetrics(): any;

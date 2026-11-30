@@ -129,12 +129,27 @@ size_t esc_buffer_allocations(const esc_buffer *b);
 void esc_buffer_set_memory_failure(esc_buffer *b, size_t n);
 void esc_terminal_alternate(esc_terminal *t, bool enable);
 
+int32_t esc_buffer_scroll_top(const esc_buffer *b);
+int32_t esc_buffer_scroll_bot(const esc_buffer *b);
+void esc_buffer_set_scroll_region(esc_buffer *b, int32_t top, int32_t bot);
+size_t esc_buffer_scroll_offset(const esc_buffer *b);
+size_t esc_buffer_scroll_max(const esc_buffer *b);
+void esc_buffer_scroll_to(esc_buffer *b, size_t offset);
+void esc_buffer_scroll_by(esc_buffer *b, int64_t delta);
+void esc_buffer_scroll_reset(esc_buffer *b);
+const esc_line *esc_buffer_view_line(const esc_buffer *b, int32_t row);
+uint16_t esc_terminal_uri_intern(esc_terminal *t, const char *text, size_t len);
+const char *esc_terminal_uri_lookup(const esc_terminal *t, uint16_t id);
+void esc_terminal_set_mouse_mode(esc_terminal *t, int mode, bool set);
+uint32_t esc_terminal_palette_entry(const esc_terminal *t, int idx);
+
 /* ---- Parser ----------------------------------------------------------- */
 
 typedef struct esc_parser esc_parser;
 
 esc_parser *esc_parser_create(struct esc_terminal *owner);
 void esc_parser_destroy(esc_parser *p);
+void esc_parser_set_default_color(esc_parser *p, int role, uint32_t rgba);
 void esc_parser_cursor_changed(esc_parser *p);
 void esc_parser_reset(esc_parser *p);
 void esc_parser_feed(esc_parser *p, const uint8_t *data, size_t len);
@@ -154,12 +169,38 @@ const esc_selection *esc_selmgr_selection(const esc_selmgr *sm);
 
 /* ---- Terminal internals (visible to parser/selmgr) -------------------- */
 
+/* Mouse-reporting mode flags; each flipped by DECSET/DECRST private 1000
+ * family. `encode_sgr` wins over `encode_urxvt` wins over the X10 fallback. */
+typedef struct {
+    bool x10;            /* DECSET 9  — press-only legacy X10 */
+    bool button_event;   /* DECSET 1000 — press + release */
+    bool button_motion;  /* DECSET 1002 — press/release + motion while held */
+    bool any_motion;     /* DECSET 1003 — press/release + any motion */
+    bool encode_sgr;     /* DECSET 1006 — CSI < Cb;Cx;Cy M/m */
+    bool encode_urxvt;   /* DECSET 1015 — CSI Cb;Cx;Cy M */
+    int32_t last_button; /* last pressed button, for motion fill-in */
+    int32_t last_row, last_col;
+} esc_mouse_state;
+
+/* Bounded OSC 8 URI table. When full, new links have no tag; existing
+ * cells cannot silently change their targets through intern-slot reuse. */
+#define ESC_URI_CAP 256
+typedef struct {
+    char *uris[ESC_URI_CAP]; /* malloc'd NUL-terminated; NULL when empty */
+    uint16_t count;          /* total unique uris ever interned (saturates) */
+    uint16_t next;           /* next slot index for LRU replacement */
+} esc_uri_table;
+
 struct esc_terminal {
     esc_memory *memory;
     esc_buffer *primary_buf;
     esc_cursor primary_cursor;
     bool alternate_screen;
     bool wrap_pending;
+    bool bracketed_paste;
+    esc_mouse_state mouse;
+    esc_uri_table uri_table;
+    uint16_t current_uri_id;
     uint32_t palette[256];
     esc_font_set *fonts;
     esc_options opts;

@@ -21,6 +21,7 @@ TerminalWidget::TerminalWidget(int cols, int rows, float cell_w, float cell_h,
     term_ = esc_terminal_create(&opts);
     if (!term_)
         return;
+    esc_terminal_set_event_cb(term_, on_event_thunk, this);
     fonts_ = esc_font_set_default(14, 1);
     esc_terminal_set_fonts(term_, fonts_);
 
@@ -93,7 +94,8 @@ void TerminalWidget::disconnect() {
 void TerminalWidget::send_input(const char *utf8, size_t len) {
     if (!session_ || !utf8 || len == 0)
         return;
-    net_send(session_, reinterpret_cast<const uint8_t *>(utf8), len);
+    esc_terminal_scroll_reset(term_);
+    esc_terminal_send_key(term_, utf8, len);
 }
 
 void TerminalWidget::resize(int cols, int rows, int fb_w, int fb_h) {
@@ -142,3 +144,9 @@ void TerminalWidget::on_bytes_thunk(const uint8_t *bytes, size_t len, void *user
 
 int TerminalWidget::cols() const { return term_ ? esc_terminal_cols(term_) : 0; }
 int TerminalWidget::rows() const { return term_ ? esc_terminal_rows(term_) : 0; }
+
+void TerminalWidget::on_event_thunk(const esc_event *event, void *user) {
+    auto *self = static_cast<TerminalWidget *>(user);
+    if (event->kind == ESC_EV_DATA && self->session_)
+        net_send(self->session_, event->as.data.bytes, event->as.data.len);
+}

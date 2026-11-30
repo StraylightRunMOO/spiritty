@@ -11,6 +11,7 @@
 #include "escapade/escapade_font.h"
 #endif
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -50,6 +51,36 @@ static esc_cell_attrs esc_default_attrs_from_opts(const esc_options *o) {
     return a;
 }
 
+/* xterm/ANSI 256-color palette, same math as parser.c's old static table.
+ * Populated once at create, then mutated via OSC 4 / esc_terminal_set_palette_*. */
+static uint32_t esc_palette_default_entry(int idx) {
+    static const uint32_t base16[16] = {
+        0x000000FFu, 0xCD0000FFu, 0x00CD00FFu, 0xCDCD00FFu, 0x0000EEFFu, 0xCD00CDFFu,
+        0x00CDCDFFu, 0xE5E5E5FFu, 0x7F7F7FFFu, 0xFF0000FFu, 0x00FF00FFu, 0xFFFF00FFu,
+        0x5C5CFFFFu, 0xFF00FFFFu, 0x00FFFFFFu, 0xFFFFFFFFu,
+    };
+    if (idx < 0 || idx > 255)
+        return 0xFFFFFFFFu;
+    if (idx < 16)
+        return base16[idx];
+    if (idx < 232) {
+        int i = idx - 16;
+        int r = (i / 36) % 6;
+        int g = (i / 6) % 6;
+        int b = i % 6;
+        uint32_t rv = r ? (uint32_t)(55 + 40 * r) : 0u;
+        uint32_t gv = g ? (uint32_t)(55 + 40 * g) : 0u;
+        uint32_t bv = b ? (uint32_t)(55 + 40 * b) : 0u;
+        return (rv << 24) | (gv << 16) | (bv << 8) | 0xFFu;
+    }
+    uint32_t v = (uint32_t)(8 + 10 * (idx - 232));
+    return (v << 24) | (v << 16) | (v << 8) | 0xFFu;
+}
+
+uint32_t esc_terminal_palette_entry(const esc_terminal *t, int idx) {
+    return t && idx >= 0 && idx < 256 ? t->palette[idx] : 0xffffffffu;
+}
+
 /* ---- Lifecycle --------------------------------------------------------- */
 
 esc_terminal *esc_terminal_create(const esc_options *opts) {
@@ -73,12 +104,17 @@ esc_terminal *esc_terminal_create(const esc_options *opts) {
     if (t->opts.scrollback_lines < 0)
         t->opts.scrollback_lines = 0;
 
+    for (int i = 0; i < 256; ++i)
+        t->palette[i] = esc_palette_default_entry(i);
+    t->mouse.last_button = t->mouse.last_row = t->mouse.last_col = -1;
     if (t->opts.palette && t->opts.palette_len) {
         if (t->opts.palette_len > 256)
             t->opts.palette_len = 256;
         memcpy(t->palette, t->opts.palette, t->opts.palette_len * sizeof(uint32_t));
         t->opts.palette = t->palette;
     }
+    t->opts.palette = t->palette;
+    t->opts.palette_len = 256;
     t->default_attrs = esc_default_attrs_from_opts(&t->opts);
     t->cursor.row = 0;
     t->cursor.col = 0;
@@ -125,6 +161,8 @@ void esc_terminal_destroy(esc_terminal *t) {
     esc_parser_destroy(t->parser);
     esc_buffer_destroy(t->buf);
     esc_buffer_destroy(t->primary_buf);
+    for (int i = 0; i < ESC_URI_CAP; ++i)
+        esc_memory_free(t->memory, t->uri_table.uris[i]);
     esc_memory_destroy(t->memory);
     free(t->render_scratch);
     free(t);
@@ -187,6 +225,12 @@ void esc_terminal_reset(esc_terminal *t) {
     if (!t)
         return;
     esc_terminal_alternate(t, false);
+    t->bracketed_paste = false;
+    t->current_uri_id = 0;
+    memset(&t->mouse, 0, sizeof t->mouse);
+    t->mouse.last_button = t->mouse.last_row = t->mouse.last_col = -1;
+    esc_buffer_set_scroll_region(t->buf, 0, esc_terminal_rows(t) - 1);
+    esc_buffer_scroll_reset(t->buf);
     t->wrap_pending = false;
     t->default_attrs = esc_default_attrs_from_opts(&t->opts);
     t->cursor_visible = true;
@@ -222,7 +266,7 @@ static size_t esc_terminal_flatten_active(esc_terminal *t) {
         t->render_scratch_capacity = needed;
     }
     for (int32_t r = 0; r < rows; ++r) {
-        const esc_line *ln = esc_buffer_line_const(t->buf, r);
+        const esc_line *ln = esc_buffer_view_line(t->buf, r);
         esc_cell *dst = t->render_scratch + (size_t)r * (size_t)cols;
         if (ln && ln->cells && ln->cols >= cols) {
             memcpy(dst, ln->cells, (size_t)cols * sizeof(esc_cell));
@@ -261,8 +305,8 @@ static size_t esc_terminal_flatten_active(esc_terminal *t) {
             if (selection && selection->active && (r > sr || (r == sr && c >= sc)) &&
                 (r < er || (r == er && c <= ec)))
                 cell->attrs.bg = t->opts.color_selection;
-            if (t->cursor_visible && t->cursor.visible && r == t->cursor.row &&
-                c == t->cursor.col) {
+            if (t->cursor_visible && t->cursor.visible && !esc_buffer_scroll_offset(t->buf) &&
+                r == t->cursor.row && c == t->cursor.col) {
                 cell->attrs.bg = t->opts.color_cursor;
                 cell->attrs.fg = t->opts.color_bg;
             }
@@ -286,9 +330,10 @@ void esc_terminal_render(esc_terminal *t) {
             .cell_count = n,
             .cols = esc_buffer_cols(t->buf),
             .rows = esc_buffer_rows(t->buf),
-            .cursor_row = t->cursor.row,
+            .cursor_row = t->cursor.row + (int32_t)esc_buffer_scroll_offset(t->buf),
             .cursor_col = t->cursor.col,
-            .cursor_visible = t->cursor_visible && t->cursor.visible,
+            .cursor_visible =
+                t->cursor_visible && t->cursor.visible && !esc_buffer_scroll_offset(t->buf),
             .time_seconds = t->time_seconds,
         };
         v->draw_cells(t->renderer->self, &batch);
@@ -376,15 +421,394 @@ void esc_terminal_send_key(esc_terminal *t, const char *utf8, size_t len) {
     esc_terminal_emit(t, &ev);
 }
 
+static int esc_mouse_build_cb(int button, int mods, bool motion, bool released_x10) {
+    int cb;
+    if (button >= 64) {
+        cb = button; /* wheel codes include the 64/65 already */
+    } else if (button == 3) {
+        cb = 3; /* motion no-button; X10 treats as release */
+    } else {
+        cb = released_x10 ? 3 : (button & 0x03);
+    }
+    if (mods & 1)
+        cb |= 4;
+    if (mods & 2)
+        cb |= 8;
+    if (mods & 4)
+        cb |= 16;
+    if (motion)
+        cb |= 32;
+    return cb;
+}
+
+/* X10 fallback (CSI M <Cb+32> <Cx+32> <Cy+32>). Column + row are clamped to
+ * the legacy 8-bit range (223), beyond which X10 simply cannot encode. */
+static int esc_mouse_encode_x10(int cb, int col1, int row1, char out[8]) {
+    if (col1 > 223)
+        col1 = 223;
+    if (row1 > 223)
+        row1 = 223;
+    out[0] = 0x1B;
+    out[1] = '[';
+    out[2] = 'M';
+    out[3] = (char)(cb + 32);
+    out[4] = (char)(col1 + 32);
+    out[5] = (char)(row1 + 32);
+    return 6;
+}
+
 void esc_terminal_send_mouse(esc_terminal *t, int32_t row, int32_t col, int32_t button,
                              bool pressed) {
-    (void)t;
-    (void)row;
-    (void)col;
-    (void)button;
-    (void)pressed;
-    /* Mouse-reporting (X10/SGR) lives behind DECSET 1000/1006; we'll wire
-     * the encoder up when those modes flip on. For now: drop. */
+    if (!t)
+        return;
+    if (button != 0 && button != 1 && button != 2 && button != 3 && button != 64 && button != 65)
+        return;
+    esc_mouse_state *m = &t->mouse;
+
+    /* Nothing listening → nothing to send. */
+    if (!(m->x10 || m->button_event || m->button_motion || m->any_motion))
+        return;
+
+    /* Clamp to visible grid; terminals number cells 1-based. */
+    int32_t rows = esc_buffer_rows(t->buf);
+    int32_t cols = esc_buffer_cols(t->buf);
+    if (rows <= 0 || cols <= 0)
+        return;
+    if (row < 0)
+        row = 0;
+    else if (row >= rows)
+        row = rows - 1;
+    if (col < 0)
+        col = 0;
+    else if (col >= cols)
+        col = cols - 1;
+
+    /* Motion: button == 3 is the "motion over no button" marker; otherwise
+     * `pressed` tells us press vs release. */
+    bool motion = (button == 3);
+    bool is_wheel = (button == 64 || button == 65);
+
+    /* Which mode flags gate what gets sent: */
+    if (!motion) {
+        if (!(m->button_event || m->button_motion || m->any_motion) && !m->x10)
+            return;
+        /* X10 is press-only. */
+        if (m->x10 && !m->button_event && !m->button_motion && !m->any_motion && !pressed)
+            return;
+    } else {
+        /* Motion events only if 1002 (while held) or 1003 (always). */
+        if (!m->button_motion && !m->any_motion)
+            return;
+        if (m->button_motion && !m->any_motion) {
+            /* only report motion while a button is held */
+            if (m->last_button < 0 || m->last_button == 3)
+                return;
+        }
+    }
+
+    /* De-dup motion to the same cell so dragging doesn't drown the host. */
+    if (motion && row == m->last_row && col == m->last_col)
+        return;
+
+    int cb;
+    if (motion) {
+        int held = (m->last_button >= 0 && m->last_button != 3) ? m->last_button : 3;
+        cb = esc_mouse_build_cb(held, 0, true, false);
+    } else {
+        cb = esc_mouse_build_cb(button, 0, false, !pressed && !is_wheel);
+    }
+
+    char buf[32];
+    int n = 0;
+    if (m->encode_sgr) {
+        /* CSI < Cb ; Cx ; Cy  M (press/motion) or m (release). */
+        char final = (!motion && !pressed && !is_wheel) ? 'm' : 'M';
+        int raw_b = cb;
+        if (!motion && !pressed && !is_wheel)
+            raw_b = button & 3; /* strip the X10 release marker */
+        n = snprintf(buf, sizeof buf, "\x1b[<%d;%d;%d%c", raw_b, col + 1, row + 1, final);
+    } else if (m->encode_urxvt) {
+        /* CSI Cb+32 ; Cx ; Cy M */
+        n = snprintf(buf, sizeof buf, "\x1b[%d;%d;%dM", cb + 32, col + 1, row + 1);
+    } else {
+        n = esc_mouse_encode_x10(cb, col + 1, row + 1, buf);
+    }
+    if (n > 0 && n < (int)sizeof buf) {
+        esc_event ev = {
+            .kind = ESC_EV_DATA,
+            .as.data.bytes = (const uint8_t *)buf,
+            .as.data.len = (size_t)n,
+        };
+        esc_terminal_emit(t, &ev);
+    }
+
+    /* Remember state for motion fill-in. */
+    if (!motion) {
+        if (pressed && !is_wheel)
+            m->last_button = button;
+        else if (!pressed && !is_wheel)
+            m->last_button = -1;
+    }
+    m->last_row = row;
+    m->last_col = col;
+}
+
+/* ---- OSC 8 URI intern table ------------------------------------------- */
+
+uint16_t esc_terminal_uri_intern(esc_terminal *t, const char *s, size_t n) {
+    if (!t || !s || n == 0)
+        return 0;
+    /* Dedup: linear scan — 256 cap keeps it cheap and the common case
+     * (same URI tagged on many cells) wins hugely. */
+    for (int i = 0; i < ESC_URI_CAP; i++) {
+        const char *u = t->uri_table.uris[i];
+        if (u && strlen(u) == n && memcmp(u, s, n) == 0) {
+            return (uint16_t)(i + 1);
+        }
+    }
+    /* Never recycle a live id: old cells must not gain a different target. */
+    int slot = t->uri_table.next % ESC_URI_CAP;
+    if (t->uri_table.count == ESC_URI_CAP || n == SIZE_MAX)
+        return 0;
+    char *copy = esc_memory_alloc(t->memory, n + 1);
+    if (!copy)
+        return 0;
+    memcpy(copy, s, n);
+    copy[n] = '\0';
+    esc_memory_free(t->memory, t->uri_table.uris[slot]);
+    t->uri_table.uris[slot] = copy;
+    t->uri_table.next = (uint16_t)((t->uri_table.next + 1) % ESC_URI_CAP);
+    if (t->uri_table.count < ESC_URI_CAP)
+        t->uri_table.count++;
+    return (uint16_t)(slot + 1);
+}
+
+const char *esc_terminal_uri_lookup(const esc_terminal *t, uint16_t id) {
+    if (!t || id == 0 || id > ESC_URI_CAP)
+        return NULL;
+    return t->uri_table.uris[id - 1];
+}
+
+/* Public hit-test. Row/col are viewport coordinates; scroll_offset is
+ * applied here so a hit on row 0 while scrolled up reports from the
+ * scrolled-in historical line (which currently has no URI tags → NULL). */
+const char *esc_terminal_hit_test_uri(const esc_terminal *t, int32_t row, int32_t col) {
+    if (!t || row < 0 || row >= esc_terminal_rows(t) || col < 0 || col >= esc_terminal_cols(t))
+        return NULL;
+    size_t off = esc_buffer_scroll_offset(t->buf);
+    if ((size_t)row < off) {
+        /* Historical row: scrollback doesn't carry URIs in v1. */
+        return NULL;
+    }
+    int32_t active_row = row - (int32_t)off;
+    const esc_cell *cell = esc_buffer_cell_const(t->buf, active_row, col);
+    uint16_t id = cell ? cell->uri_id : 0;
+    return esc_terminal_uri_lookup(t, id);
+}
+
+void esc_terminal_set_mouse_mode(esc_terminal *t, int mode, bool set) {
+    if (!t)
+        return;
+    switch (mode) {
+    case 9:
+        t->mouse.x10 = set;
+        break;
+    case 1000:
+        t->mouse.button_event = set;
+        break;
+    case 1002:
+        t->mouse.button_motion = set;
+        break;
+    case 1003:
+        t->mouse.any_motion = set;
+        break;
+    case 1006:
+        t->mouse.encode_sgr = set;
+        break;
+    case 1015:
+        t->mouse.encode_urxvt = set;
+        break;
+    default:
+        break;
+    }
+    if (!set) {
+        /* Any disable wipes remembered state so a later enable starts fresh. */
+        t->mouse.last_button = -1;
+    }
+}
+
+int esc_terminal_mouse_mode(const esc_terminal *t) {
+    if (!t)
+        return 0;
+    int bits = 0;
+    if (t->mouse.x10)
+        bits |= 1 << 0;
+    if (t->mouse.button_event)
+        bits |= 1 << 1;
+    if (t->mouse.button_motion)
+        bits |= 1 << 2;
+    if (t->mouse.any_motion)
+        bits |= 1 << 3;
+    if (t->mouse.encode_sgr)
+        bits |= 1 << 4;
+    if (t->mouse.encode_urxvt)
+        bits |= 1 << 5;
+    return bits;
+}
+
+/* ---- Paste (bracketed if DECSET 2004 set) ----------------------------- */
+
+void esc_terminal_send_paste(esc_terminal *t, const char *utf8, size_t len) {
+    if (!t || !utf8 || len == 0)
+        return;
+    /* Strip embedded ESC from the paste body to avoid injected sequences
+     * running when bracketed paste isn't active — xterm does this
+     * unconditionally. Build the payload into a transient buffer. */
+    if (len > SIZE_MAX - 16)
+        return;
+    size_t cap = len + 16; /* room for 200~/201~ wrap */
+    char *buf = esc_memory_alloc(t->memory, cap);
+    if (!buf)
+        return;
+    size_t off = 0;
+    if (t->bracketed_paste) {
+        static const uint8_t lead[6] = {0x1b, '[', '2', '0', '0', '~'};
+        memcpy(buf + off, lead, 6);
+        off += 6;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char b = (unsigned char)utf8[i];
+        if (b == 0x1B)
+            continue; /* drop ESC */
+        buf[off++] = (char)b;
+    }
+    if (t->bracketed_paste) {
+        static const uint8_t trail[6] = {0x1b, '[', '2', '0', '1', '~'};
+        memcpy(buf + off, trail, 6);
+        off += 6;
+    }
+    esc_event ev = {
+        .kind = ESC_EV_DATA,
+        .as.data.bytes = (const uint8_t *)buf,
+        .as.data.len = off,
+    };
+    esc_terminal_emit(t, &ev);
+    esc_memory_free(t->memory, buf);
+}
+
+/* ---- Scrollback viewport ----------------------------------------------- */
+
+size_t esc_terminal_scroll_offset(const esc_terminal *t) {
+    return t ? esc_buffer_scroll_offset(t->buf) : 0;
+}
+size_t esc_terminal_scroll_max(const esc_terminal *t) {
+    return t ? esc_buffer_scroll_max(t->buf) : 0;
+}
+void esc_terminal_scroll_to(esc_terminal *t, size_t offset) {
+    if (t) {
+        esc_selmgr_clear(t->selmgr);
+        esc_buffer_scroll_to(t->buf, offset);
+    }
+}
+void esc_terminal_scroll_by(esc_terminal *t, int64_t delta) {
+    if (t) {
+        esc_selmgr_clear(t->selmgr);
+        esc_buffer_scroll_by(t->buf, delta);
+    }
+}
+void esc_terminal_scroll_reset(esc_terminal *t) {
+    if (t)
+        esc_buffer_scroll_reset(t->buf);
+}
+
+/* ---- Palette & color ------------------------------------------------- */
+
+void esc_terminal_set_palette_entry(esc_terminal *t, int idx, uint32_t rgba) {
+    if (!t || idx < 0 || idx > 255)
+        return;
+    t->palette[idx] = rgba;
+    esc_buffer_mark_all_dirty(t->buf);
+}
+
+uint32_t esc_terminal_get_palette_entry(const esc_terminal *t, int idx) {
+    return esc_terminal_palette_entry(t, idx);
+}
+
+void esc_terminal_reset_palette_entry(esc_terminal *t, int idx) {
+    if (!t || idx < 0 || idx > 255)
+        return;
+    t->palette[idx] = esc_palette_default_entry(idx);
+    esc_buffer_mark_all_dirty(t->buf);
+}
+
+void esc_terminal_set_color(esc_terminal *t, int role, uint32_t rgba) {
+    if (!t)
+        return;
+    switch (role) {
+    case ESC_COLOR_FG:
+        t->opts.color_fg = rgba;
+        break;
+    case ESC_COLOR_BG:
+        t->opts.color_bg = rgba;
+        break;
+    case ESC_COLOR_CURSOR:
+        t->opts.color_cursor = rgba;
+        break;
+    case ESC_COLOR_SELECTION:
+        t->opts.color_selection = rgba;
+        break;
+    default:
+        return;
+    }
+    /* Also refresh the default rendition the parser is emitting so new
+     * writes pick up the new fg/bg immediately. */
+    if (role == ESC_COLOR_FG)
+        t->default_attrs.fg = rgba;
+    if (role == ESC_COLOR_BG)
+        t->default_attrs.bg = rgba;
+    esc_parser_set_default_color(t->parser, role, rgba);
+    esc_buffer_mark_all_dirty(t->buf);
+}
+
+uint32_t esc_terminal_get_color(const esc_terminal *t, int role) {
+    if (!t)
+        return 0;
+    switch (role) {
+    case ESC_COLOR_FG:
+        return t->opts.color_fg;
+    case ESC_COLOR_BG:
+        return t->opts.color_bg;
+    case ESC_COLOR_CURSOR:
+        return t->opts.color_cursor;
+    case ESC_COLOR_SELECTION:
+        return t->opts.color_selection;
+    default:
+        return 0;
+    }
+}
+
+void esc_terminal_reset_color(esc_terminal *t, int role) {
+    /* Without a remembered original we just revert to the hard defaults —
+     * the same values esc_options_default sets. Matches OSC 110/111/112
+     * semantics closely enough for v1. */
+    uint32_t v = 0;
+    switch (role) {
+    case ESC_COLOR_FG:
+        v = 0xFFFFFFFFu;
+        break;
+    case ESC_COLOR_BG:
+        v = 0x000000FFu;
+        break;
+    case ESC_COLOR_CURSOR:
+        v = 0xFFFFFFFFu;
+        break;
+    case ESC_COLOR_SELECTION:
+        v = 0x80808080u;
+        break;
+    default:
+        return;
+    }
+    esc_terminal_set_color(t, role, v);
 }
 
 bool esc_terminal_set_custom_shader(esc_terminal *t, const char *glsl_source) {

@@ -100,7 +100,7 @@ struct esc_cell {
     uint32_t codepoint;
     uint8_t width;        /* 1 or 2 (CJK / wide) */
     uint8_t grapheme_len; /* 1..16 scalars, 0 for blank/continuation */
-    uint8_t _pad[2];
+    uint16_t uri_id;      /* bounded OSC 8 intern id; 0 means no link */
     struct esc_cell_attrs attrs;
     uint32_t combining[15];
 };
@@ -140,7 +140,8 @@ typedef enum {
     ESC_EV_BELL = 3,
     ESC_EV_CURSOR = 4,
     ESC_EV_SCROLL = 5,
-    ESC_EV_SELECTION = 6
+    ESC_EV_SELECTION = 6,
+    ESC_EV_CLIPBOARD = 7
 } esc_event_kind;
 
 typedef struct {
@@ -163,6 +164,11 @@ typedef struct {
         struct {
             int32_t top;
         } scroll;
+        struct {
+            const char *text;
+            size_t len;
+            const char *targets;
+        } clipboard;
     } as;
 } esc_event;
 
@@ -218,6 +224,55 @@ ESC_API void esc_string_free(char *s);
 ESC_API void esc_terminal_send_key(esc_terminal *t, const char *utf8, size_t len);
 ESC_API void esc_terminal_send_mouse(esc_terminal *t, int32_t row, int32_t col, int32_t button,
                                      bool pressed);
+
+/* ---- Paste (bracketed if DECSET 2004 enabled) ------------------------- */
+
+ESC_API void esc_terminal_send_paste(esc_terminal *t, const char *utf8, size_t len);
+
+/* ---- Scrollback viewport ---------------------------------------------- */
+
+ESC_API size_t esc_terminal_scroll_offset(const esc_terminal *t);
+ESC_API size_t esc_terminal_scroll_max(const esc_terminal *t);
+ESC_API void esc_terminal_scroll_to(esc_terminal *t, size_t offset);
+ESC_API void esc_terminal_scroll_by(esc_terminal *t, int64_t delta);
+ESC_API void esc_terminal_scroll_reset(esc_terminal *t);
+
+/* ---- Palette & color -------------------------------------------------- */
+
+enum { ESC_COLOR_FG = 0, ESC_COLOR_BG = 1, ESC_COLOR_CURSOR = 2, ESC_COLOR_SELECTION = 3 };
+
+ESC_API void esc_terminal_set_palette_entry(esc_terminal *t, int idx, uint32_t rgba);
+ESC_API uint32_t esc_terminal_get_palette_entry(const esc_terminal *t, int idx);
+ESC_API void esc_terminal_reset_palette_entry(esc_terminal *t, int idx);
+ESC_API void esc_terminal_set_color(esc_terminal *t, int role, uint32_t rgba);
+ESC_API uint32_t esc_terminal_get_color(const esc_terminal *t, int role);
+ESC_API void esc_terminal_reset_color(esc_terminal *t, int role);
+
+/* ---- OSC 8 hyperlink hit-test ----------------------------------------- */
+
+/* Returns the URI string at the given viewport cell (respects scrollback
+ * offset), or NULL if no OSC 8 hyperlink is set on that cell. The returned
+ * pointer is owned by the terminal and valid until the next OSC 8 that
+ * recycles its intern slot — copy it if you need to keep it. Scrollback
+ * rows return NULL (v1 does not carry URIs into the ring). */
+ESC_API const char *esc_terminal_hit_test_uri(const esc_terminal *t, int32_t row, int32_t col);
+
+/* ---- Mouse reporting (DECSET 9 / 1000 / 1002 / 1003 / 1006 / 1015) --- */
+
+/* Host wants to tell the terminal "mouse was at (row,col), button b,
+ * pressed/released". button 3 means "motion over no button". For wheels,
+ * pass button 64 (up) or 65 (down) with pressed=true. The terminal emits
+ * an ESC_EV_DATA event only if the currently-enabled reporting mode cares
+ * about this event; otherwise this call is a no-op. */
+/* (also see declaration of esc_terminal_send_mouse further up in this file) */
+
+/* Programmatic access to the mouse-reporting flags, for hosts that want
+ * to adapt their own event stream (e.g. only hook up a global motion
+ * listener when DECSET 1003 is on). Returns a bitmask:
+ *   bit 0 = X10 (9), bit 1 = button-event (1000), bit 2 = button-motion
+ *   (1002), bit 3 = any-motion (1003), bit 4 = SGR (1006), bit 5 = URXVT
+ *   (1015). */
+ESC_API int esc_terminal_mouse_mode(const esc_terminal *t);
 
 /* ---- Shader hot-swap (forwards to attached renderer) ------------------ */
 

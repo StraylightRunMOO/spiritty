@@ -161,7 +161,9 @@ TELNET transport bridging is outside this release.
 - Supported controls include CR/LF/BS/HT/BEL, SGR colors and attributes, cursor
   addressing, character/line insertion and deletion, erasure, save/restore,
   alternate screens, cursor visibility, title events and cursor reports.
-  Scrolling regions, paragraph bidi resolution and color emoji are not supported.
+  DECSTBM scrolling regions, history navigation, bracketed paste, OSC palette
+  changes, OSC 8 hyperlinks, OSC 52 clipboard request events and xterm mouse
+  reporting are supported. Paragraph bidi resolution and color emoji are not supported.
 - Wide glyphs use a lead cell plus a width-zero continuation. Edits clear split
   clusters. Selection returns logical UTF-8, skips continuations and joins soft
   wraps. A cell holds up to 16 grapheme scalars; excess scalars replace the last
@@ -181,11 +183,15 @@ TELNET transport bridging is outside this release.
   uses bounded glyph storage and invalidates all stale UV caches at frame boundaries
   when the atlas fills. Unchanged rows reuse shaped instances; atlas uploads cover
   only dirty scanlines.
+- OSC 52 emits a borrowed clipboard request event for the host to handle; queries
+  are ignored. OSC 8 keeps at most 256 distinct URI targets per terminal; when
+  full, new links remain untagged so existing cells cannot change their targets.
 
 ## Validation and performance
 
 See [release validation](docs/release/validation.md) for commands, measurements,
-platform coverage and pending checks. CI includes Linux GCC/Clang, sanitizers and
+platform coverage and pending checks. The subsequent remote-branch integration
+is recorded in [merge validation](docs/release/merge-validation.md). CI includes Linux GCC/Clang, sanitizers and
 fuzzing, both Linux network configurations, macOS architectures, and Emscripten.
 No remote CI result is implied by adding the workflow.
 

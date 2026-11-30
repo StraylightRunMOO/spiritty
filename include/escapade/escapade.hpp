@@ -81,6 +81,28 @@ class Terminal {
         ::esc_terminal_set_fonts(handle_.get(), fonts.raw());
     }
 #endif
+    void paste(std::string_view text) noexcept {
+        ::esc_terminal_send_paste(raw(), text.data(), text.size());
+    }
+    void scroll_to(size_t offset) noexcept { ::esc_terminal_scroll_to(raw(), offset); }
+    void scroll_by(int64_t delta) noexcept { ::esc_terminal_scroll_by(raw(), delta); }
+    size_t scroll_offset() const noexcept { return ::esc_terminal_scroll_offset(raw()); }
+    size_t scroll_max() const noexcept { return ::esc_terminal_scroll_max(raw()); }
+    void set_palette_entry(int idx, uint32_t rgba) noexcept {
+        ::esc_terminal_set_palette_entry(raw(), idx, rgba);
+    }
+    uint32_t palette_entry(int idx) const noexcept {
+        return ::esc_terminal_get_palette_entry(raw(), idx);
+    }
+    void set_color(int role, uint32_t rgba) noexcept {
+        ::esc_terminal_set_color(raw(), role, rgba);
+    }
+    uint32_t color(int role) const noexcept { return ::esc_terminal_get_color(raw(), role); }
+    std::string uri_at(int row, int col) const {
+        const char *s = ::esc_terminal_hit_test_uri(raw(), row, col);
+        return s ? s : "";
+    }
+    int mouse_mode() const noexcept { return ::esc_terminal_mouse_mode(raw()); }
     void clear() noexcept { ::esc_terminal_clear(handle_.get()); }
     void reset() noexcept { ::esc_terminal_reset(handle_.get()); }
     void render() noexcept { ::esc_terminal_render(handle_.get()); }

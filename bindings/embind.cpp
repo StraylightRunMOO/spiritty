@@ -26,6 +26,7 @@
 #include <emscripten/heap.h>
 #include "escapade/escapade_font.h"
 #include <stdexcept>
+#include <vector>
 #include <emscripten/val.h>
 #include <cstdint>
 #include <cstring>
@@ -60,7 +61,8 @@ class EscTerminalHandle {
         if (context_ > 0)
             emscripten_webgl_make_context_current(context_);
         if (term_ && context_ > 0) {
-            fonts_ = esc_font_set_default((float)opts.font_size, 1);
+            font_size_ = (float)opts.font_size;
+            fonts_ = esc_font_set_default(font_size_, 1);
             esc_terminal_set_fonts(term_, fonts_);
             renderer_ = esc_renderer_webgl_create();
             if (renderer_) {
@@ -107,6 +109,10 @@ class EscTerminalHandle {
         data_handler_ = callback;
         esc_terminal_set_event_cb(term_, event, this);
     }
+    void setEventCb(val callback) {
+        event_handler_ = callback;
+        esc_terminal_set_event_cb(term_, event, this);
+    }
     static void event(const esc_event *ev, void *user) {
         auto *self = static_cast<EscTerminalHandle *>(user);
         if (ev->kind == ESC_EV_DATA && !self->data_handler_.isUndefined() &&
@@ -114,10 +120,63 @@ class EscTerminalHandle {
             self->data_handler_(
                 val::global("Uint8Array")
                     .new_(val(emscripten::typed_memory_view(ev->as.data.len, ev->as.data.bytes))));
+        if (self->event_handler_.isUndefined() || self->event_handler_.isNull())
+            return;
+        val out = val::object();
+        switch (ev->kind) {
+        case ESC_EV_DATA: {
+            val arr = val(emscripten::typed_memory_view(ev->as.data.len, ev->as.data.bytes));
+            /* Copy into a fresh Uint8Array so the caller can keep it. */
+            val u8 = val::global("Uint8Array").new_(arr);
+            out.set("kind", std::string("data"));
+            out.set("bytes", u8);
+            break;
+        }
+        case ESC_EV_RESIZE:
+            out.set("kind", std::string("resize"));
+            out.set("cols", ev->as.resize.cols);
+            out.set("rows", ev->as.resize.rows);
+            break;
+        case ESC_EV_TITLE:
+            out.set("kind", std::string("title"));
+            out.set("text", std::string(ev->as.title.text ? ev->as.title.text : ""));
+            break;
+        case ESC_EV_BELL:
+            out.set("kind", std::string("bell"));
+            break;
+        case ESC_EV_CURSOR:
+            out.set("kind", std::string("cursor"));
+            out.set("row", ev->as.cursor.row);
+            out.set("col", ev->as.cursor.col);
+            out.set("visible", ev->as.cursor.visible);
+            break;
+        case ESC_EV_SCROLL:
+            out.set("kind", std::string("scroll"));
+            out.set("top", ev->as.scroll.top);
+            break;
+        case ESC_EV_SELECTION:
+            out.set("kind", std::string("selection"));
+            break;
+        case ESC_EV_CLIPBOARD: {
+            out.set("kind", std::string("clipboard"));
+            /* text is UTF-8 bytes of length ev->as.clipboard.len.
+             * std::string copies by length so embedded NULs survive. */
+            const auto &c = ev->as.clipboard;
+            out.set("text", std::string(c.text ? c.text : "", c.len));
+            out.set("targets", std::string(c.targets ? c.targets : ""));
+            break;
+        }
+        default:
+            out.set("kind", std::string("unknown"));
+            break;
+        }
+        self->event_handler_(out);
     }
     void setFontSize(float size, float scale) {
         if (!esc_font_set_size(fonts_, size, scale))
             throw std::invalid_argument("invalid font size/scale");
+        font_size_ = size;
+        font_scale_ = scale;
     }
     bool addFont(val data, int style) {
         auto bytes = emscripten::convertJSArrayToNumberVector<uint8_t>(data);
@@ -248,6 +307,118 @@ class EscTerminalHandle {
             esc_terminal_send_mouse(term_, row, col, button, pressed);
     }
 
+    int32_t mouseMode() const { return term_ ? esc_terminal_mouse_mode(term_) : 0; }
+
+    void sendPaste(const std::string &utf8) {
+        if (term_)
+            esc_terminal_send_paste(term_, utf8.data(), utf8.size());
+    }
+
+    /* OSC 8 hit-test. Returns the URI at the given viewport cell or an
+     * empty string if nothing is there. Caller-side wrapper compares
+     * against "" (falsy) instead of needing a nullable binding. */
+    std::string uriAt(int32_t row, int32_t col) const {
+        if (!term_)
+            return {};
+        const char *s = esc_terminal_hit_test_uri(term_, row, col);
+        return s ? std::string(s) : std::string();
+    }
+
+    /* ---- Scrollback viewport ---- */
+
+    uint32_t scrollOffset() const {
+        return term_ ? static_cast<uint32_t>(esc_terminal_scroll_offset(term_)) : 0u;
+    }
+    uint32_t scrollMax() const {
+        return term_ ? static_cast<uint32_t>(esc_terminal_scroll_max(term_)) : 0u;
+    }
+    void scrollTo(uint32_t offset) {
+        if (term_)
+            esc_terminal_scroll_to(term_, offset);
+    }
+    void scrollLines(int32_t delta) {
+        if (term_)
+            esc_terminal_scroll_by(term_, delta);
+    }
+    void scrollHome() {
+        if (term_)
+            esc_terminal_scroll_to(term_, esc_terminal_scroll_max(term_));
+    }
+    void scrollEnd() {
+        if (term_)
+            esc_terminal_scroll_reset(term_);
+    }
+    val scrollInfo() const {
+        val out = val::object();
+        out.set("offset", scrollOffset());
+        out.set("max", scrollMax());
+        return out;
+    }
+
+    /* ---- Palette & color ---- */
+
+    void setPaletteEntry(int32_t idx, uint32_t rgba) {
+        if (term_)
+            esc_terminal_set_palette_entry(term_, idx, rgba);
+    }
+    uint32_t getPaletteEntry(int32_t idx) const {
+        return term_ ? esc_terminal_get_palette_entry(term_, idx) : 0u;
+    }
+    void setColor(int32_t role, uint32_t rgba) {
+        if (term_)
+            esc_terminal_set_color(term_, role, rgba);
+    }
+    uint32_t getColor(int32_t role) const {
+        return term_ ? esc_terminal_get_color(term_, role) : 0u;
+    }
+    void setPalette(val arr) {
+        if (!term_)
+            return;
+        const auto v = emscripten::convertJSArrayToNumberVector<uint32_t>(arr);
+        size_t n = v.size() > 256 ? 256 : v.size();
+        for (size_t i = 0; i < n; ++i)
+            esc_terminal_set_palette_entry(term_, static_cast<int>(i), v[i]);
+    }
+    val getPalette() const {
+        val arr = val::array();
+        if (!term_)
+            return arr;
+        for (int i = 0; i < 256; ++i)
+            arr.call<void>("push", esc_terminal_get_palette_entry(term_, i));
+        return arr;
+    }
+
+    float cellWidth() const {
+        float w;
+        esc_font_set_metrics(fonts_, &w, nullptr, nullptr);
+        return w;
+    }
+    float cellHeight() const {
+        float h;
+        esc_font_set_metrics(fonts_, nullptr, &h, nullptr);
+        return h;
+    }
+    bool loadFont(val data, float pixel_height) {
+        float size = pixel_height > 0 ? pixel_height / font_scale_ : font_size_;
+        auto bytes = data.isNull() || data.isUndefined()
+                         ? std::vector<uint8_t>{}
+                         : emscripten::convertJSArrayToNumberVector<uint8_t>(data);
+        esc_font_set *fonts = bytes.empty() ? esc_font_set_default(size, font_scale_)
+                                            : esc_font_set_create(size, font_scale_);
+        if (!fonts)
+            return false;
+        if (!bytes.empty() &&
+            !esc_font_set_add(fonts, bytes.data(), bytes.size(), ESC_FONT_REGULAR)) {
+            esc_font_set_destroy(fonts);
+            return false;
+        }
+        esc_terminal_set_fonts(term_, fonts);
+        esc_font_set_destroy(fonts_);
+        fonts_ = fonts;
+        font_size_ = size;
+        return true;
+    }
+
     /* ---- Shader hot-swap ---- */
 
     bool setCustomShader(const std::string &glsl) {
@@ -261,6 +432,8 @@ class EscTerminalHandle {
     }
 
   private:
+    float font_size_ = 14, font_scale_ = 1;
+    val event_handler_ = val::undefined();
     val data_handler_ = val::undefined();
     esc_font_set *fonts_ = nullptr;
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context_ = 0;
@@ -324,6 +497,26 @@ EMSCRIPTEN_BINDINGS(escapade) {
         .field("cursorStyle", &EscOptionsJS::cursor_style);
 
     class_<EscTerminalHandle>("EscTerminal")
+        .function("setEventCb", &EscTerminalHandle::setEventCb)
+        .function("mouseMode", &EscTerminalHandle::mouseMode)
+        .function("sendPaste", &EscTerminalHandle::sendPaste)
+        .function("uriAt", &EscTerminalHandle::uriAt)
+        .function("scrollOffset", &EscTerminalHandle::scrollOffset)
+        .function("scrollMax", &EscTerminalHandle::scrollMax)
+        .function("scrollTo", &EscTerminalHandle::scrollTo)
+        .function("scrollLines", &EscTerminalHandle::scrollLines)
+        .function("scrollHome", &EscTerminalHandle::scrollHome)
+        .function("scrollEnd", &EscTerminalHandle::scrollEnd)
+        .function("scrollInfo", &EscTerminalHandle::scrollInfo)
+        .function("setPaletteEntry", &EscTerminalHandle::setPaletteEntry)
+        .function("getPaletteEntry", &EscTerminalHandle::getPaletteEntry)
+        .function("setColor", &EscTerminalHandle::setColor)
+        .function("getColor", &EscTerminalHandle::getColor)
+        .function("setPalette", &EscTerminalHandle::setPalette)
+        .function("getPalette", &EscTerminalHandle::getPalette)
+        .function("loadFont", &EscTerminalHandle::loadFont)
+        .function("cellWidth", &EscTerminalHandle::cellWidth)
+        .function("cellHeight", &EscTerminalHandle::cellHeight)
         .function("setDataHandler", &EscTerminalHandle::setDataHandler)
         .function("setFontSize", &EscTerminalHandle::setFontSize)
         .function("addFont", &EscTerminalHandle::addFont)

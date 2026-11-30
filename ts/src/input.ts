@@ -71,9 +71,13 @@ export function attachInput(escapade: ESCapade): () => void {
     if (!canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
 
     const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.shiftKey && (ev.key === "PageUp" || ev.key === "PageDown")) {
+            ev.preventDefault(); escapade.scrollLines((ev.key === "PageUp" ? 1 : -1) * escapade.handle.rows()); return;
+        }
         const seq = translateKey(ev);
         if (seq === null) return;
         ev.preventDefault();
+        escapade.scrollEnd();
         escapade.sendKey(seq);
     };
 
@@ -90,11 +94,14 @@ export function attachInput(escapade: ESCapade): () => void {
     };
 
     let dragging = false;
+    let reportingDrag = false;
 
     const onMouseDown = (ev: MouseEvent) => {
         canvas.focus();
         const { row, col } = hitTest(ev);
-        escapade.sendMouse(row, col, ev.button, /*pressed=*/true);
+        if (escapade.mouseMode() & 15) {
+            escapade.sendMouse(row, col, ev.button, true); reportingDrag = true; return;
+        }
         if (ev.button === 0) {
             const mode: EscSelMode = ev.detail >= 3 ? ESC_SEL_LINE :
                                     ev.detail === 2 ? ESC_SEL_WORD :
@@ -105,6 +112,9 @@ export function attachInput(escapade: ESCapade): () => void {
     };
 
     const onMouseMove = (ev: MouseEvent) => {
+        if ((escapade.mouseMode() & 12) && (reportingDrag || ev.target === canvas)) {
+            const { row, col } = hitTest(ev); escapade.sendMouse(row, col, 3, false); return;
+        }
         if (!dragging) return;
         const { row, col } = hitTest(ev);
         escapade.selectionExtend(row, col);
@@ -112,7 +122,7 @@ export function attachInput(escapade: ESCapade): () => void {
 
     const onMouseUp = (ev: MouseEvent) => {
         const { row, col } = hitTest(ev);
-        escapade.sendMouse(row, col, ev.button, /*pressed=*/false);
+        if (reportingDrag) { escapade.sendMouse(row, col, ev.button, false); reportingDrag = false; return; }
         if (ev.button === 0 && dragging) {
             dragging = false;
             const text = escapade.selectionText();
@@ -126,7 +136,7 @@ export function attachInput(escapade: ESCapade): () => void {
         const text = ev.clipboardData?.getData("text/plain") ?? "";
         if (text.length > 0) {
             ev.preventDefault();
-            escapade.sendKey(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
+            escapade.sendPaste(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
         }
     };
 
@@ -135,11 +145,18 @@ export function attachInput(escapade: ESCapade): () => void {
         ev.preventDefault();
         if (navigator.clipboard) {
             navigator.clipboard.readText().then(text => {
-                if (text.length > 0) escapade.sendKey(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
+                if (text.length > 0) escapade.sendPaste(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
             }).catch(() => { /* clipboard read denied; ignore. */ });
         }
     };
 
+    const onWheel = (ev: WheelEvent) => {
+        ev.preventDefault();
+        if (escapade.mouseMode() & 15) {
+            const { row, col } = hitTest(ev); escapade.sendMouse(row, col, ev.deltaY < 0 ? 64 : 65, true);
+        } else escapade.scrollLines(ev.deltaY < 0 ? 3 : -3);
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("keydown",     onKeyDown);
     canvas.addEventListener("mousedown",   onMouseDown);
     window.addEventListener("mousemove",   onMouseMove);
@@ -148,6 +165,7 @@ export function attachInput(escapade: ESCapade): () => void {
     canvas.addEventListener("contextmenu", onContextMenu);
 
     const detach = () => {
+        canvas.removeEventListener("wheel", onWheel);
         canvas.removeEventListener("keydown",     onKeyDown);
         canvas.removeEventListener("mousedown",   onMouseDown);
         window.removeEventListener("mousemove",   onMouseMove);

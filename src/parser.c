@@ -155,7 +155,9 @@ static void esc_parser_add_intermediate(esc_parser *p, char c) {
 /* ---- Cursor / scroll plumbing ------------------------------------------ */
 
 static int32_t esc_clamp_row(struct esc_terminal *t, int32_t row) {
-    return esc_clamp_i32(row, 0, esc_buffer_rows(t->buf) - 1);
+    return esc_clamp_i32(row, t->origin_mode ? esc_buffer_scroll_top(t->buf) : 0,
+                         t->origin_mode ? esc_buffer_scroll_bot(t->buf)
+                                        : esc_buffer_rows(t->buf) - 1);
 }
 static int32_t esc_clamp_col(struct esc_terminal *t, int32_t col) {
     return esc_clamp_i32(col, 0, esc_buffer_cols(t->buf) - 1);
@@ -168,12 +170,10 @@ static void esc_cursor_set(struct esc_terminal *t, int32_t row, int32_t col) {
 }
 
 static void esc_newline(struct esc_terminal *t) {
-    int32_t rows = esc_buffer_rows(t->buf);
-    if (t->cursor.row + 1 < rows) {
-        t->cursor.row++;
-    } else {
+    if (t->cursor.row == esc_buffer_scroll_bot(t->buf))
         esc_buffer_scroll_up(t->buf, 1, t->default_attrs);
-    }
+    else if (t->cursor.row + 1 < esc_buffer_rows(t->buf))
+        ++t->cursor.row;
 }
 
 /* ---- Print handler ----------------------------------------------------- */
@@ -216,6 +216,9 @@ static void esc_handle_print_cp(esc_parser *p, uint32_t cp) {
     if (t->insert_mode)
         esc_buffer_insert_chars(t->buf, t->cursor.row, t->cursor.col, width, p->gr);
     esc_buffer_write_cp(t->buf, t->cursor.row, t->cursor.col, cp, p->gr);
+    esc_buffer_cell(t->buf, t->cursor.row, t->cursor.col)->uri_id = t->current_uri_id;
+    if (width == 2)
+        esc_buffer_cell(t->buf, t->cursor.row, t->cursor.col + 1)->uri_id = t->current_uri_id;
     p->cluster_row = t->cursor.row;
     p->cluster_col = t->cursor.col;
     p->last_cp = cp;
@@ -449,7 +452,7 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
     case 'f': /* HVP */ {
         int32_t r = esc_parser_param(p, 0, 1);
         int32_t c = esc_parser_param(p, 1, 1);
-        esc_cursor_set(t, r - 1, c - 1);
+        esc_cursor_set(t, r - 1 + (t->origin_mode ? esc_buffer_scroll_top(t->buf) : 0), c - 1);
         break;
     }
     case 'J': { /* ED */
@@ -528,6 +531,27 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
                     esc_terminal_alternate(t, set);
                     p->has_cluster = false;
                     break;
+                case 1048:
+                    if (set) {
+                        t->saved_cursor = t->cursor;
+                        t->saved_cursor.attrs = p->gr;
+                    } else {
+                        t->cursor = t->saved_cursor;
+                        p->gr = t->saved_cursor.attrs;
+                        t->default_attrs = p->gr;
+                    }
+                    break;
+                case 2004:
+                    t->bracketed_paste = set;
+                    break;
+                case 9:
+                case 1000:
+                case 1002:
+                case 1003:
+                case 1006:
+                case 1015:
+                    esc_terminal_set_mouse_mode(t, v, set);
+                    break;
                 case 7:
                     t->auto_wrap = set;
                     break;
@@ -537,6 +561,7 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
                     break;
                 case 6:
                     t->origin_mode = set;
+                    esc_cursor_set(t, set ? esc_buffer_scroll_top(t->buf) : 0, 0);
                     break;
                 default:
                     break;
@@ -557,8 +582,12 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
         esc_apply_sgr(p);
         t->default_attrs = p->gr;
         break;
-    case 'r': /* DECSTBM (ignored — single-region for now) */
+    case 'r': {
+        esc_buffer_set_scroll_region(t->buf, esc_parser_param(p, 0, 1) - 1,
+                                     esc_parser_param(p, 1, rows) - 1);
+        esc_cursor_set(t, t->origin_mode ? esc_buffer_scroll_top(t->buf) : 0, 0);
         break;
+    }
     case 's':
         t->saved_cursor = t->cursor;
         break;
@@ -612,11 +641,10 @@ static void esc_esc_dispatch(esc_parser *p, uint8_t b) {
         esc_newline(t);
         break;
     case 'M': /* RI — reverse index */
-        if (t->cursor.row > 0) {
-            t->cursor.row--;
-        } else {
+        if (t->cursor.row == esc_buffer_scroll_top(t->buf))
             esc_buffer_scroll_down(t->buf, 1, t->default_attrs);
-        }
+        else if (t->cursor.row > 0)
+            --t->cursor.row;
         break;
     case 'c': /* RIS */
         esc_terminal_reset(t);
@@ -627,6 +655,100 @@ static void esc_esc_dispatch(esc_parser *p, uint8_t b) {
 }
 
 /* ---- OSC dispatch ------------------------------------------------------ */
+
+/* Parse a single hex nibble, -1 on failure. */
+static int esc_hex_nib(char c) {
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F')
+        return 10 + (c - 'A');
+    return -1;
+}
+
+/* Parse "#RRGGBB", "#RGB", or xterm "rgb:RR/GG/BB" / "rgb:RRRR/GGGG/BBBB"
+ * into a 0xRRGGBBAA uint32, alpha always 0xFF. Returns false on any error.
+ * The input buffer need not be NUL-terminated past `len`. */
+static bool esc_parse_color(const char *s, size_t len, uint32_t *out) {
+    if (!s || len == 0)
+        return false;
+    if (s[0] == '#') {
+        if (len == 7) { /* #RRGGBB */
+            int r1 = esc_hex_nib(s[1]), r2 = esc_hex_nib(s[2]);
+            int g1 = esc_hex_nib(s[3]), g2 = esc_hex_nib(s[4]);
+            int b1 = esc_hex_nib(s[5]), b2 = esc_hex_nib(s[6]);
+            if ((r1 | r2 | g1 | g2 | b1 | b2) < 0)
+                return false;
+            uint32_t r = (uint32_t)((r1 << 4) | r2);
+            uint32_t g = (uint32_t)((g1 << 4) | g2);
+            uint32_t b = (uint32_t)((b1 << 4) | b2);
+            *out = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
+            return true;
+        }
+        if (len == 4) { /* #RGB */
+            int r = esc_hex_nib(s[1]), g = esc_hex_nib(s[2]), b = esc_hex_nib(s[3]);
+            if ((r | g | b) < 0)
+                return false;
+            uint32_t rr = (uint32_t)((r << 4) | r);
+            uint32_t gg = (uint32_t)((g << 4) | g);
+            uint32_t bb = (uint32_t)((b << 4) | b);
+            *out = (rr << 24) | (gg << 16) | (bb << 8) | 0xFFu;
+            return true;
+        }
+        return false;
+    }
+    /* rgb:RR/GG/BB or rgb:RRRR/GGGG/BBBB */
+    if (len >= 4 && (s[0] == 'r' || s[0] == 'R') && (s[1] == 'g' || s[1] == 'G') &&
+        (s[2] == 'b' || s[2] == 'B') && s[3] == ':') {
+        const char *p = s + 4;
+        size_t remain = len - 4;
+        uint32_t ch[3] = {0, 0, 0};
+        for (int k = 0; k < 3; ++k) {
+            size_t j = 0;
+            uint32_t v = 0;
+            while (j < remain && p[j] != '/' && j < 4) {
+                int n = esc_hex_nib(p[j]);
+                if (n < 0)
+                    return false;
+                v = (v << 4) | (uint32_t)n;
+                j++;
+            }
+            if (j == 0)
+                return false;
+            /* Scale down to 8-bit depending on width (xterm style). */
+            if (j == 4)
+                v >>= 8;
+            else if (j == 3)
+                v >>= 4;
+            else if (j == 1)
+                v = v * 0x11;
+            /* j == 2: already 8-bit, no scale. */
+            ch[k] = v & 0xFFu;
+            if (k < 2) {
+                if (j >= remain || p[j] != '/')
+                    return false;
+                p += j + 1;
+                remain -= j + 1;
+            } else {
+                p += j;
+                remain -= j;
+            }
+        }
+        *out = (ch[0] << 24) | (ch[1] << 16) | (ch[2] << 8) | 0xFFu;
+        return true;
+    }
+    return false;
+}
+
+static void esc_osc_set_color_pair(struct esc_terminal *t, int role, const char *s, size_t len) {
+    /* xterm "?" queries return the current color; we don't echo — no-op. */
+    if (len > 0 && s[0] == '?')
+        return;
+    uint32_t v = 0;
+    if (esc_parse_color(s, len, &v))
+        esc_terminal_set_color(t, role, v);
+}
 
 static void esc_osc_dispatch(esc_parser *p) {
     struct esc_terminal *t = p->owner;
@@ -651,20 +773,217 @@ static void esc_osc_dispatch(esc_parser *p) {
     if (i < end && p->osc_buf[i] == ';')
         i++;
 
-    if (ps == 0 || ps == 1 || ps == 2) {
-        /* Window title (and icon name for 0/1) */
-        size_t n = (size_t)(end - i);
+    const char *body = p->osc_buf + i;
+    size_t body_len = (size_t)(end - i);
+
+    switch (ps) {
+    case 0:
+    case 1:
+    case 2: {
+        size_t n = body_len;
         if (n >= sizeof(t->window_title))
             n = sizeof(t->window_title) - 1;
-        memcpy(t->window_title, p->osc_buf + i, n);
+        memcpy(t->window_title, body, n);
         t->window_title[n] = '\0';
         esc_event ev = {
             .kind = ESC_EV_TITLE,
             .as.title.text = t->window_title,
         };
         esc_terminal_emit(t, &ev);
+        break;
     }
-    /* Other Ps codes (color queries, etc.) — drop for now. */
+    case 4: {
+        /* OSC 4;<idx>;<spec>[;<idx>;<spec>...]. Walk the pairs. */
+        size_t pos = 0;
+        while (pos < body_len) {
+            int idx = 0;
+            size_t ns = pos;
+            while (pos < body_len && body[pos] >= '0' && body[pos] <= '9') {
+                if (idx > 100000)
+                    return;
+                idx = idx * 10 + (body[pos] - '0');
+                pos++;
+            }
+            if (ns == pos || pos >= body_len || body[pos] != ';')
+                break;
+            pos++;
+            size_t vs = pos;
+            while (pos < body_len && body[pos] != ';')
+                pos++;
+            size_t vlen = pos - vs;
+            /* "?" queries return the current color; we don't echo back. */
+            if (vlen > 0 && body[vs] != '?' && idx >= 0 && idx <= 255) {
+                uint32_t v = 0;
+                if (esc_parse_color(body + vs, vlen, &v))
+                    esc_terminal_set_palette_entry(t, idx, v);
+            }
+            if (pos < body_len && body[pos] == ';')
+                pos++;
+        }
+        break;
+    }
+    case 8: {
+        /* OSC 8 ; params ; URI  — begin hyperlink (empty URI closes it).
+         * `params` is semicolon-less (comma-separated key=value pairs); we
+         * don't surface those to the host yet, just skip past. */
+        size_t pos = 0;
+        /* Skip params up to the next ';'. */
+        while (pos < body_len && body[pos] != ';')
+            pos++;
+        if (pos < body_len)
+            pos++; /* step over the ';' */
+        const char *uri = body + pos;
+        size_t ulen = body_len - pos;
+        /* Trim trailing whitespace (xterm tolerates \r / spaces). */
+        while (ulen > 0 && (uri[ulen - 1] == ' ' || uri[ulen - 1] == '\r' ||
+                            uri[ulen - 1] == '\n' || uri[ulen - 1] == '\t'))
+            ulen--;
+        /* Reject control chars anywhere in the URI — defends against
+         * injected ESC inside the hyperlink payload (xterm does the same). */
+        bool safe = true;
+        for (size_t k = 0; k < ulen; k++) {
+            unsigned char ch = (unsigned char)uri[k];
+            if (ch < 0x20 || ch == 0x7F) {
+                safe = false;
+                break;
+            }
+        }
+        if (!safe || ulen == 0) {
+            t->current_uri_id = 0; /* close any active link */
+        } else {
+            t->current_uri_id = esc_terminal_uri_intern(t, uri, ulen);
+        }
+        break;
+    }
+    case 10:
+        esc_osc_set_color_pair(t, ESC_COLOR_FG, body, body_len);
+        p->gr.fg = t->default_attrs.fg;
+        break;
+    case 11:
+        esc_osc_set_color_pair(t, ESC_COLOR_BG, body, body_len);
+        p->gr.bg = t->default_attrs.bg;
+        break;
+    case 12:
+        esc_osc_set_color_pair(t, ESC_COLOR_CURSOR, body, body_len);
+        break;
+    case 104: {
+        /* No args resets the entire 256-color palette. Else reset each
+         * named index. */
+        if (body_len == 0) {
+            for (int k = 0; k < 256; ++k)
+                esc_terminal_reset_palette_entry(t, k);
+        } else {
+            size_t pos = 0;
+            while (pos < body_len) {
+                int idx = 0;
+                size_t ns = pos;
+                while (pos < body_len && body[pos] >= '0' && body[pos] <= '9') {
+                    if (idx > 100000)
+                        return;
+                    idx = idx * 10 + (body[pos] - '0');
+                    pos++;
+                }
+                if (ns != pos && idx >= 0 && idx <= 255)
+                    esc_terminal_reset_palette_entry(t, idx);
+                if (pos < body_len && body[pos] == ';')
+                    pos++;
+                else
+                    break;
+            }
+        }
+        break;
+    }
+    case 110:
+        esc_terminal_reset_color(t, ESC_COLOR_FG);
+        break;
+    case 111:
+        esc_terminal_reset_color(t, ESC_COLOR_BG);
+        break;
+    case 112:
+        esc_terminal_reset_color(t, ESC_COLOR_CURSOR);
+        break;
+    case 52: {
+        /* OSC 52 ; Pc ; Pd ST — set clipboard. Pc is a target list
+         * (c=CLIPBOARD, p=PRIMARY, s=SELECTION, 0-7=xterm cut-buffers,
+         * empty = c+s0). Pd is base64, or "?" for a query. Queries
+         * aren't honored: echoing clipboard contents back to the TTY
+         * is the attack vector OSC 52 is most known for, and the host
+         * can't read the system clipboard in a trusted way anyway. */
+        size_t pos = 0;
+        size_t targets_s = pos;
+        while (pos < body_len && body[pos] != ';')
+            pos++;
+        size_t targets_e = pos;
+        if (pos < body_len)
+            pos++; /* skip ';' */
+        const char *payload = body + pos;
+        size_t plen = body_len - pos;
+        /* Query form — drop silently. */
+        if (plen == 1 && payload[0] == '?')
+            break;
+        /* RFC 4648 base64 decode, inline. Reject any byte outside the
+         * alphabet so a malformed payload never writes the clipboard. */
+        size_t effective = plen;
+        while (effective > 0 && payload[effective - 1] == '=')
+            effective--;
+        /* The enclosing OSC buffer further bounds this decoded payload. */
+        if (effective > 1u << 20)
+            break;
+        size_t out_cap = (effective / 4) * 3 + 3;
+        if (out_cap >= ESC_OSC_BUF_MAX)
+            break;
+        char decoded[ESC_OSC_BUF_MAX];
+        size_t out_len = 0;
+        uint32_t acc = 0;
+        int bits = 0;
+        bool bad = false;
+        for (size_t k = 0; k < effective; k++) {
+            unsigned char c = (unsigned char)payload[k];
+            if (c == '\r' || c == '\n' || c == ' ')
+                continue;
+            int v = -1;
+            if (c >= 'A' && c <= 'Z')
+                v = c - 'A';
+            else if (c >= 'a' && c <= 'z')
+                v = 26 + (c - 'a');
+            else if (c >= '0' && c <= '9')
+                v = 52 + (c - '0');
+            else if (c == '+')
+                v = 62;
+            else if (c == '/')
+                v = 63;
+            if (v < 0) {
+                bad = true;
+                break;
+            }
+            acc = (acc << 6) | (uint32_t)v;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                decoded[out_len++] = (char)((acc >> bits) & 0xFF);
+            }
+        }
+        if (bad || bits >= 6)
+            break;
+        decoded[out_len] = '\0';
+        /* Build a NUL-terminated targets string on the stack. */
+        char targets[16];
+        size_t tn = targets_e - targets_s;
+        if (tn >= sizeof(targets))
+            tn = sizeof(targets) - 1;
+        memcpy(targets, body + targets_s, tn);
+        targets[tn] = '\0';
+        esc_event ev = {
+            .kind = ESC_EV_CLIPBOARD,
+            .as.clipboard = {.text = decoded, .len = out_len, .targets = targets},
+        };
+        esc_terminal_emit(t, &ev);
+
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 /* ---- State machine ----------------------------------------------------- */
@@ -893,6 +1212,7 @@ void esc_parser_feed(esc_parser *p, const uint8_t *data, size_t len) {
             while (n < (size_t)available && i + n < len && data[i + n] >= 0x20 &&
                    data[i + n] < 0x7f && line->cells[t->cursor.col + (int32_t)n].width == 1) {
                 esc_cell *cell = &line->cells[t->cursor.col + (int32_t)n];
+                cell->uri_id = t->current_uri_id;
                 cell->codepoint = data[i + n];
                 cell->grapheme_len = 1;
                 cell->attrs = p->gr;
@@ -923,4 +1243,13 @@ void esc_parser_cursor_changed(esc_parser *p) {
         p->has_cluster = false;
         p->grapheme_state = 0;
     }
+}
+
+void esc_parser_set_default_color(esc_parser *p, int role, uint32_t rgba) {
+    if (!p)
+        return;
+    if (role == ESC_COLOR_FG)
+        p->gr.fg = rgba;
+    if (role == ESC_COLOR_BG)
+        p->gr.bg = rgba;
 }

@@ -1,5 +1,8 @@
 # ESCapade 1.0.0-rc.1 validation
 
+This records the original RC preparation. See [merge validation](merge-validation.md)
+for the later integration with the remote refactor branch.
+
 Local validation was performed on Linux ARM64 (Jetson, Cortex-A78AE, six cores,
 maximum 1.728 GHz), kernel 5.15.148-tegra, with Clang 22.1.3, GCC 11.4.0,
 CMake 3.28.3, Node 24.15.0 and Emscripten 5.0.7. Results below describe this

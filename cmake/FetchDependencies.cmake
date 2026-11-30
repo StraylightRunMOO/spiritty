@@ -38,8 +38,8 @@ FetchContent_Declare(
 # ---------------------------------------------------------------------------
 FetchContent_Declare(
     telnetty
-    GIT_REPOSITORY https://github.com/StraylightRunMOO/telnetty.git
-    GIT_TAG        0effaaa93f150aca477b5e62fbfa75c4c3a14c07 # master @ 2026-05-01
+    GIT_REPOSITORY https://github.com/StraylightRunMOO/telnetty.h.git
+    GIT_TAG        cea57bd22d9dd1686968886ce069de2eee775d0f # Telnetty C 1.2.1
 )
 
 # ---------------------------------------------------------------------------

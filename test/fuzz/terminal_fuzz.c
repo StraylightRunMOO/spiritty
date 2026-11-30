@@ -11,7 +11,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t len) {
     esc_terminal *b = esc_terminal_create(&opts);
     for (size_t i = 0; i < len; ++i) {
         esc_terminal *t = (i & 1) ? a : b;
-        switch (bytes[i] % 5) {
+        switch (bytes[i] % 10) {
         case 0:
             esc_terminal_resize(t, 1 + bytes[i] % 32, 1 + bytes[i] % 8);
             break;
@@ -20,6 +20,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t len) {
             break;
         case 2:
             esc_terminal_move_cursor(t, (int8_t)bytes[i], (int8_t)bytes[i]);
+            break;
+        case 3:
+            esc_terminal_scroll_by(t, (int8_t)bytes[i]);
+            break;
+        case 4:
+            esc_terminal_send_mouse(t, (int8_t)bytes[i], (int8_t)bytes[i], bytes[i], true);
+            break;
+        case 5:
+            esc_terminal_send_paste(t, (const char *)bytes + i, len - i);
+            break;
+        case 6:
+            (void)esc_terminal_hit_test_uri(t, (int8_t)bytes[i], (int8_t)bytes[i]);
+            break;
+        case 7:
+            esc_terminal_set_palette_entry(t, bytes[i], bytes[i]);
             break;
         default:
             esc_terminal_write(t, bytes + i, 1);

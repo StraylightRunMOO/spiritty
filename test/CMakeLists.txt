@@ -4,6 +4,7 @@
 # entry point is in `test_main.c`.
 
 set(ESC_TEST_SOURCES
+    test_remote_merge.c
     test_release.c
     test_main.c
     test_buffer.c

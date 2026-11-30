@@ -6,8 +6,9 @@ The pinned README declares MIT. The header retains its original attribution.
 Halyard: https://github.com/StraylightRunMOO/halyard
 The pinned README refers to repository license terms; no standalone license file
 is included at that pin. The owned-arena adapter is generated during configuration.
-Telnetty: https://github.com/StraylightRunMOO/telnetty
-The pinned README declares MIT; its license link has no file at that pin.
+Telnetty: https://github.com/StraylightRunMOO/telnetty.h
+C release 1.2.1, commit cea57bd22d9dd1686968886ce069de2eee775d0f.
+Its upstream license is preserved in Telnetty-LICENSE.txt.
 suspenders.h: https://github.com/StraylightRunMOO/suspenders.h
 The pinned README refers to source-file license information.
 These dependencies were already selected by this project's refactor roadmap.

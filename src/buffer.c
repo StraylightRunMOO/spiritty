@@ -83,6 +83,7 @@ static bool esc_line_init_owned(esc_line *ln, int32_t cols, esc_memory *memory) 
     ln->cols = ln->cells ? cols : 0;
     ln->dirty = true;
     for (int32_t i = 0; i < ln->cols; ++i) {
+        ln->cells[i].uri_id = 0;
         ln->cells[i].codepoint = ' ';
         ln->cells[i].width = 1;
     }
@@ -124,6 +125,7 @@ void esc_line_resize(esc_line *ln, int32_t cols, esc_cell_attrs def) {
 
 void esc_line_clear(esc_line *ln, esc_cell_attrs def) {
     for (int32_t i = 0; i < ln->cols; ++i) {
+        ln->cells[i].uri_id = 0;
         ln->cells[i].codepoint = ' ';
         ln->cells[i].width = 1;
         ln->cells[i].grapheme_len = 0;
@@ -145,6 +147,7 @@ void esc_line_clear_range(esc_line *ln, int32_t start, int32_t end, esc_cell_att
         ++end;
     for (int32_t i = start; i < end; ++i) {
         memset(&ln->cells[i], 0, sizeof ln->cells[i]);
+        ln->cells[i].uri_id = 0;
         ln->cells[i].codepoint = ' ';
         ln->cells[i].width = 1;
         ln->cells[i].attrs = def;
@@ -261,6 +264,8 @@ static const esc_line *sb_at(esc_scrollback *s, size_t i) {
 struct esc_buffer {
     esc_memory *memory;
     int32_t rows, cols;
+    int32_t scroll_top, scroll_bot;
+    size_t scroll_offset;
     esc_line *visible; /* rows-long array of lines */
     esc_scrollback sb;
 };
@@ -278,6 +283,8 @@ esc_buffer *esc_buffer_create(int32_t rows, int32_t cols, int32_t sb_max) {
     b->memory = memory;
     b->rows = rows;
     b->cols = cols;
+    b->scroll_top = 0;
+    b->scroll_bot = rows - 1;
     b->visible = esc_memory_alloc(memory, (size_t)rows * sizeof(esc_line));
     if (!b->visible) {
         esc_buffer_destroy(b);
@@ -370,6 +377,8 @@ bool esc_buffer_resize(esc_buffer *b, int32_t rows, int32_t cols, esc_cell_attrs
     b->visible = visible;
     b->rows = rows;
     b->cols = cols;
+    b->scroll_top = 0;
+    b->scroll_bot = rows - 1;
     return true;
 }
 
@@ -411,20 +420,20 @@ void esc_buffer_clear_range(esc_buffer *b, int32_t r0, int32_t c0, int32_t r1, i
 void esc_buffer_scroll_up(esc_buffer *b, int32_t count, esc_cell_attrs def) {
     if (!b || count <= 0)
         return;
-    if (count > b->rows)
-        count = b->rows;
+    int32_t top = b->scroll_top, bot = b->scroll_bot;
+    if (count > bot - top + 1)
+        count = bot - top + 1;
     for (int32_t i = 0; i < count; ++i) {
-        /* Push topmost line to scrollback (transfer ownership). */
-        esc_line out = b->visible[0];
-        sb_push(&b->sb, &out);
-        /* Shift remaining rows up. */
-        for (int32_t r = 1; r < b->rows; ++r) {
-            b->visible[r - 1] = b->visible[r];
+        esc_line line = b->visible[top];
+        if (top == 0) {
+            sb_push(&b->sb, &line);
+            if (b->scroll_offset && b->scroll_offset < b->sb.size)
+                ++b->scroll_offset;
         }
-        /* New blank at the bottom. */
-        esc_line nl = out;
-        esc_line_clear(&nl, def);
-        b->visible[b->rows - 1] = nl;
+        for (int32_t row = top; row < bot; ++row)
+            b->visible[row] = b->visible[row + 1];
+        esc_line_clear(&line, def);
+        b->visible[bot] = line;
     }
     esc_buffer_mark_all_dirty(b);
 }
@@ -432,27 +441,28 @@ void esc_buffer_scroll_up(esc_buffer *b, int32_t count, esc_cell_attrs def) {
 void esc_buffer_scroll_down(esc_buffer *b, int32_t count, esc_cell_attrs def) {
     if (!b || count <= 0)
         return;
-    if (count > b->rows)
-        count = b->rows;
+    int32_t top = b->scroll_top, bot = b->scroll_bot;
+    if (count > bot - top + 1)
+        count = bot - top + 1;
     for (int32_t i = 0; i < count; ++i) {
-        esc_line nl = b->visible[b->rows - 1];
-        for (int32_t r = b->rows - 1; r > 0; --r) {
+        esc_line nl = b->visible[bot];
+        for (int32_t r = bot; r > top; --r) {
             b->visible[r] = b->visible[r - 1];
         }
         esc_line_clear(&nl, def);
-        b->visible[0] = nl;
+        b->visible[top] = nl;
     }
     esc_buffer_mark_all_dirty(b);
 }
 
 void esc_buffer_insert_lines(esc_buffer *b, int32_t row, int32_t count, esc_cell_attrs def) {
-    if (!b || row < 0 || row >= b->rows || count <= 0)
+    if (!b || row < b->scroll_top || row > b->scroll_bot || count <= 0)
         return;
-    if (count > b->rows - row)
-        count = b->rows - row;
+    if (count > b->scroll_bot + 1 - row)
+        count = b->scroll_bot + 1 - row;
     for (int32_t i = 0; i < count; ++i) {
-        esc_line nl = b->visible[b->rows - 1];
-        for (int32_t r = b->rows - 1; r > row; --r) {
+        esc_line nl = b->visible[b->scroll_bot];
+        for (int32_t r = b->scroll_bot; r > row; --r) {
             b->visible[r] = b->visible[r - 1];
         }
         esc_line_clear(&nl, def);
@@ -462,17 +472,17 @@ void esc_buffer_insert_lines(esc_buffer *b, int32_t row, int32_t count, esc_cell
 }
 
 void esc_buffer_delete_lines(esc_buffer *b, int32_t row, int32_t count, esc_cell_attrs def) {
-    if (!b || row < 0 || row >= b->rows || count <= 0)
+    if (!b || row < b->scroll_top || row > b->scroll_bot || count <= 0)
         return;
-    if (count > b->rows - row)
-        count = b->rows - row;
+    if (count > b->scroll_bot + 1 - row)
+        count = b->scroll_bot + 1 - row;
     for (int32_t i = 0; i < count; ++i) {
         esc_line nl = b->visible[row];
-        for (int32_t r = row; r < b->rows - 1; ++r) {
+        for (int32_t r = row; r < b->scroll_bot; ++r) {
             b->visible[r] = b->visible[r + 1];
         }
         esc_line_clear(&nl, def);
-        b->visible[b->rows - 1] = nl;
+        b->visible[b->scroll_bot] = nl;
     }
     esc_buffer_mark_all_dirty(b);
 }
@@ -491,6 +501,7 @@ void esc_buffer_insert_chars(esc_buffer *b, int32_t row, int32_t col, int32_t co
     /* Blank inserted region. */
     for (int32_t i = col; i < col + count; ++i) {
         memset(&ln->cells[i], 0, sizeof ln->cells[i]);
+        ln->cells[i].uri_id = 0;
         ln->cells[i].codepoint = ' ';
         ln->cells[i].width = 1;
         ln->cells[i].attrs = def;
@@ -517,6 +528,7 @@ void esc_buffer_delete_chars(esc_buffer *b, int32_t row, int32_t col, int32_t co
     /* Blank trailing region. */
     for (int32_t i = ln->cols - count; i < ln->cols; ++i) {
         memset(&ln->cells[i], 0, sizeof ln->cells[i]);
+        ln->cells[i].uri_id = 0;
         ln->cells[i].codepoint = ' ';
         ln->cells[i].width = 1;
         ln->cells[i].attrs = def;
@@ -537,6 +549,7 @@ void esc_buffer_write_cp(esc_buffer *b, int32_t row, int32_t col, uint32_t cp,
     esc_line *ln = &b->visible[row];
     if (c->width != 1)
         esc_line_clear_range(ln, col, col + 1, attrs);
+    c->uri_id = 0;
     c->codepoint = cp;
     c->grapheme_len = 1;
     c->width = cp >= 0x7f && esc_unicode_width(cp) == 2 && col + 1 < ln->cols ? 2 : 1;
@@ -601,4 +614,45 @@ char *esc_buffer_text(const esc_buffer *b) {
 
 size_t esc_buffer_allocations(const esc_buffer *b) {
     return b ? esc_memory_allocations(b->memory) : 0;
+}
+
+int32_t esc_buffer_scroll_top(const esc_buffer *b) { return b ? b->scroll_top : 0; }
+int32_t esc_buffer_scroll_bot(const esc_buffer *b) { return b ? b->scroll_bot : 0; }
+void esc_buffer_set_scroll_region(esc_buffer *b, int32_t top, int32_t bot) {
+    if (!b)
+        return;
+    if (top < 0 || bot >= b->rows || top >= bot) {
+        top = 0;
+        bot = b->rows - 1;
+    }
+    b->scroll_top = top;
+    b->scroll_bot = bot;
+}
+size_t esc_buffer_scroll_offset(const esc_buffer *b) { return b ? b->scroll_offset : 0; }
+size_t esc_buffer_scroll_max(const esc_buffer *b) { return esc_buffer_scrollback_size(b); }
+void esc_buffer_scroll_to(esc_buffer *b, size_t offset) {
+    if (!b)
+        return;
+    b->scroll_offset = offset < b->sb.size ? offset : b->sb.size;
+    esc_buffer_mark_all_dirty(b);
+}
+void esc_buffer_scroll_by(esc_buffer *b, int64_t delta) {
+    if (!b)
+        return;
+    if (delta >= 0) {
+        uint64_t n = (uint64_t)delta;
+        esc_buffer_scroll_to(b, n > b->sb.size - b->scroll_offset ? b->sb.size
+                                                                  : b->scroll_offset + (size_t)n);
+    } else {
+        uint64_t n = (uint64_t)(-(delta + 1)) + 1;
+        esc_buffer_scroll_to(b, n > b->scroll_offset ? 0 : b->scroll_offset - (size_t)n);
+    }
+}
+void esc_buffer_scroll_reset(esc_buffer *b) { esc_buffer_scroll_to(b, 0); }
+const esc_line *esc_buffer_view_line(const esc_buffer *b, int32_t row) {
+    if (!b || row < 0 || row >= b->rows)
+        return NULL;
+    if ((size_t)row < b->scroll_offset)
+        return esc_buffer_scrollback_at(b, b->sb.size - b->scroll_offset + (size_t)row);
+    return esc_buffer_line_const(b, row - (int32_t)b->scroll_offset);
 }

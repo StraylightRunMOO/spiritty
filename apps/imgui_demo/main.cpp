@@ -114,7 +114,7 @@ void on_key(GLFWwindow *w, int key, int scancode, int action, int mods) {
             for (const char *p = pasted; *p; ++p)
                 if ((unsigned char)*p >= 0x20 || *p == '\t' || *p == '\r' || *p == '\n')
                     clean += *p;
-            ctx->widget->send_input(clean.data(), clean.size());
+            ctx->widget->paste(clean.data(), clean.size());
         }
         return;
     }
@@ -247,24 +247,65 @@ void on_mouse_button(GLFWwindow *w, int button, int action, int mods) {
         glfwGetFramebufferSize(w, &fw, &fh);
         if (ww <= 0 || wh <= 0)
             return;
+        if (ctx->widget->mouse_mode() & 15) {
+            ctx->widget->send_mouse((int)(y * fh / wh / ctx->widget->cell_height()),
+                                    (int)(x * fw / ww / ctx->widget->cell_width()), button, true);
+            return;
+        }
         ctx->widget->selection_begin((int)(y * fh / wh / ctx->widget->cell_height()),
                                      (int)(x * fw / ww / ctx->widget->cell_width()));
         ctx->selecting = true;
-    } else
+    } else {
+        if (ctx->widget->mouse_mode() & 15) {
+            double x, y;
+            glfwGetCursorPos(w, &x, &y);
+            int ww, wh, fw, fh;
+            glfwGetWindowSize(w, &ww, &wh);
+            glfwGetFramebufferSize(w, &fw, &fh);
+            if (ww > 0 && wh > 0)
+                ctx->widget->send_mouse((int)(y * fh / wh / ctx->widget->cell_height()),
+                                        (int)(x * fw / ww / ctx->widget->cell_width()), button,
+                                        false);
+        }
         ctx->selecting = false;
+    }
 }
 void on_mouse_move(GLFWwindow *w, double x, double y) {
     ImGui_ImplGlfw_CursorPosCallback(w, x, y);
     auto *ctx = ctx_from(w);
-    if (!ctx || !ctx->widget || !ctx->selecting)
+    if (!ctx || !ctx->widget || (!ctx->selecting && !(ctx->widget->mouse_mode() & 12)))
         return;
     int ww, wh, fw, fh;
     glfwGetWindowSize(w, &ww, &wh);
     glfwGetFramebufferSize(w, &fw, &fh);
     if (ww <= 0 || wh <= 0)
         return;
+    if (ctx->widget->mouse_mode() & 12) {
+        ctx->widget->send_mouse((int)(y * fh / wh / ctx->widget->cell_height()),
+                                (int)(x * fw / ww / ctx->widget->cell_width()), 3, false);
+        return;
+    }
     ctx->widget->selection_extend((int)(y * fh / wh / ctx->widget->cell_height()),
                                   (int)(x * fw / ww / ctx->widget->cell_width()));
+}
+
+void on_scroll(GLFWwindow *w, double x, double y) {
+    ImGui_ImplGlfw_ScrollCallback(w, x, y);
+    auto *ctx = ctx_from(w);
+    if (!ctx || !ctx->widget || ctx->imgui_wants_mouse)
+        return;
+    if (ctx->widget->mouse_mode() & 15) {
+        double px, py;
+        glfwGetCursorPos(w, &px, &py);
+        int ww, wh, fw, fh;
+        glfwGetWindowSize(w, &ww, &wh);
+        glfwGetFramebufferSize(w, &fw, &fh);
+        if (ww > 0 && wh > 0)
+            ctx->widget->send_mouse((int)(py * fh / wh / ctx->widget->cell_height()),
+                                    (int)(px * fw / ww / ctx->widget->cell_width()),
+                                    y > 0 ? 64 : 65, true);
+    } else
+        ctx->widget->scroll_lines(y > 0 ? 3 : -3);
 }
 
 void on_glfw_error(int code, const char *desc) {
@@ -346,7 +387,7 @@ int main(int argc, char **argv) {
         glfwSetKeyCallback(window, on_key);
         glfwSetMouseButtonCallback(window, on_mouse_button);
         glfwSetCursorPosCallback(window, on_mouse_move);
-        glfwSetScrollCallback(window, ImGui_ImplGlfw_ScrollCallback);
+        glfwSetScrollCallback(window, on_scroll);
         glfwSetFramebufferSizeCallback(window, on_framebuffer_size);
         int initial_fb_w, initial_fb_h;
         glfwGetFramebufferSize(window, &initial_fb_w, &initial_fb_h);

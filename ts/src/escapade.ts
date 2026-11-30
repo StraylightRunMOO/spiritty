@@ -20,6 +20,11 @@ export interface ESCapadeInitArgs {
 }
 
 export type { EscOptions };
+export type EscEvent = { kind: "data"; bytes: Uint8Array } |
+    { kind: "clipboard"; text: string; targets: string } |
+    { kind: "title"; text: string } | { kind: "resize"; cols: number; rows: number } |
+    { kind: "cursor"; row: number; col: number; visible: boolean } |
+    { kind: "scroll"; top: number } | { kind: "bell" | "selection" | "unknown" };
 
 /** Runtime constants for selection modes (mirror of esc_sel_mode in escapade.h). */
 export const ESC_SEL_NONE:   EscSelMode = 0;
@@ -117,6 +122,29 @@ export class ESCapade {
     }
     addFont(bytes: Uint8Array, style: 0 | 1 | 2 | 3 = 0): boolean { return this.term.addFont(bytes, style); }
     fontMetrics(): { width: number; height: number; baseline: number } { return this.term.fontMetrics(); }
+    onEvent(callback: (event: EscEvent) => void): void { this.term.setEventCb(callback); }
+    mouseMode(): number { return this.term.mouseMode(); }
+    sendPaste(text: string): void { this.term.sendPaste(text); }
+    uriAt(row: number, col: number): string { return this.term.uriAt(row, col); }
+    scrollOffset(): number { return this.term.scrollOffset(); }
+    scrollMax(): number { return this.term.scrollMax(); }
+    scrollTo(offset: number): void { this.term.scrollTo(offset); }
+    scrollLines(delta: number): void { this.term.scrollLines(delta); }
+    scrollHome(): void { this.term.scrollHome(); }
+    scrollEnd(): void { this.term.scrollEnd(); }
+    setPaletteEntry(index: number, rgba: number): void { this.term.setPaletteEntry(index, rgba); }
+    getPaletteEntry(index: number): number { return this.term.getPaletteEntry(index); }
+    setPalette(palette: number[]): void { this.term.setPalette(palette); }
+    getPalette(): number[] { return this.term.getPalette(); }
+    setColor(role: number, rgba: number): void { this.term.setColor(role, rgba); }
+    getColor(role: number): number { return this.term.getColor(role); }
+    cellWidth(): number { return this.term.cellWidth(); }
+    cellHeight(): number { return this.term.cellHeight(); }
+    loadFont(data?: Uint8Array | null, pixelHeight = 0): boolean {
+        const result = this.term.loadFont(data, pixelHeight);
+        if (result) this.resizeFramebuffer();
+        return result;
+    }
     onData(callback: (bytes: Uint8Array) => void): void { this.term.setDataHandler(callback); }
     /** Register host resources to release before the WASM handle is deleted. */
     onDestroy(cleanup: () => void): () => void {
