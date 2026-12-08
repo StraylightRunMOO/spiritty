@@ -12,6 +12,7 @@ else
 fi
 export PS1
 alias ll='ls -lah --color=auto'
+alias offworld='charade_offworld'
 alias lab='charade_lab'
 alias components='charade_components'
 alias motion='charade_motion'
@@ -20,7 +21,7 @@ alias layout='charade_layout'
 alias editor='charade_editor'
 alias counter='charade_counter'
 demos() {
-    printf '%s\n' 'CHARADE / DREAM' 'lab          Interactive component laboratory' \
+    printf '%s\n' 'CHARADE / DREAM' 'offworld     Fictional case archive' 'lab          Interactive component laboratory' \
         'components   Stock component specimens' 'motion       Analytic animation' \
         'dashboard    Composition and layout' 'layout       Compact layout engine' \
         'editor       Text editing' 'counter      Message-driven runtime'
