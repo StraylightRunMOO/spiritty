@@ -81,10 +81,11 @@ async function launch(name: Demo): Promise<void> {
         await closeSession();
         terminal.reset();
         terminal.resize(cols, rows);
-        const args = name === "shell" ? ["-i", "-l"] :
-            ["-c", '/usr/local/bin/charade_"$1"; exec "$2" -i -l', "charade", name, shellPath];
+        const args = name === "shell" ? (shellPath === "/bin/zsh" ? ["-i", "-l"] : ["-i"]) :
+            ["-c", '/usr/local/bin/charade_"$1"; if [ "$2" = /bin/zsh ]; then exec "$2" -i -l; else exec "$2" -i; fi', "charade", name, shellPath];
         const pty = await vm.spawn(name === "shell" ? shellPath : "/bin/sh", args, {
-            cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
+            cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8",
+                ESC_DREAM_POWERLINE: "1", ENV: "/usr/local/share/escapade/dream-shrc" },
         });
         if (disposed) { await pty.close(); return; }
         const reader = pty.output.getReader();
@@ -203,16 +204,18 @@ async function boot(): Promise<void> {
     // A custom Dream image may already contain every demo. Do not fetch
     // or reinstall them unless at least one is missing.
     const probe = await vm.exec("/bin/sh", ["-c",
-        binaries.map(name => "test -x /usr/local/bin/" + name).join(" && ")
+        [...binaries.map(name => "test -x /usr/local/bin/" + name),
+            "test -r /usr/local/share/escapade/dream-shrc"].join(" && ")
     ], { user: "root" });
     if (probe.exitCode !== 0) {
         report("Installing Charade demos into the temporary overlay…");
         const files: Record<string, Uint8Array> = {};
         await Promise.all(binaries.map(async name => { files[name] = await getBytes("./guest/" + name); }));
+        files["dream-shrc"] = await getBytes("./guest/dream-shrc");
         const mount = await vm.mount("/mnt/charade", files, { readOnly: true });
         try {
             const installed = await vm.exec("/bin/sh", ["-c",
-                "set -eu; mkdir -p /usr/local/bin; for p in /mnt/charade/charade_*; do cp \"$p\" /usr/local/bin/; chmod 755 \"/usr/local/bin/${p##*/}\"; done"
+                "set -eu; mkdir -p /usr/local/bin; for p in /mnt/charade/charade_*; do cp \"$p\" /usr/local/bin/; chmod 755 \"/usr/local/bin/${p##*/}\"; done; mkdir -p /usr/local/share/escapade; cp /mnt/charade/dream-shrc /usr/local/share/escapade/dream-shrc; chmod 644 /usr/local/share/escapade/dream-shrc"
             ], { user: "root" });
             if (installed.exitCode !== 0) throw new Error("Guest install failed: " + installed.stderr);
         } finally {
