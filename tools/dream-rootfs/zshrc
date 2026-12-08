@@ -39,6 +39,7 @@ fi
 
 alias ll='ls -lah --color=auto'
 alias la='ls -A --color=auto'
+alias offworld='charade_offworld'
 alias lab='charade_lab'
 alias components='charade_components'
 alias motion='charade_motion'
@@ -49,6 +50,7 @@ alias counter='charade_counter'
 
 demos() {
     print -P '%F{#ad8cff}CHARADE / DREAM%f'
+    print -P '%F{#94d0ff}offworld%f     Fictional case archive'
     print -P '%F{#94d0ff}lab%f          Interactive component laboratory'
     print -P '%F{#94d0ff}components%f   Stock component specimens'
     print -P '%F{#94d0ff}motion%f       Analytic animation'
