@@ -53,7 +53,7 @@ install -m 0644 -o 1000 -g 1000 "$repo/tools/dream-rootfs/zshrc" "$root/home/use
 chroot "$root" /bin/zsh -n /home/user/.zshrc
 install -D -m 0644 "$repo/tools/dream-rootfs/ashrc" "$root/usr/local/share/escapade/dream-shrc"
 mkdir -p "$root/usr/local/bin"
-for name in lab components motion dashboard layout editor counter; do
+for name in lab components motion dashboard layout editor counter offworld; do
     bin="$demos/charade_$name"
     readelf -h "$bin" | grep 'AArch64' >/dev/null
     if readelf -l "$bin" | grep INTERP >/dev/null; then
@@ -67,7 +67,7 @@ done
     sha256sum "$base" | cut -d' ' -f1
     cat "$apks/SHA256SUMS"
     sha256sum "$repo/tools/dream-rootfs/zshrc" "$repo/tools/dream-rootfs/ashrc" | cut -d' ' -f1
-    for name in lab components motion dashboard layout editor counter; do
+    for name in lab components motion dashboard layout editor counter offworld; do
         sha256sum "$demos/charade_$name" | cut -d' ' -f1
     done
 } > "$root/usr/lib/escapade-dream-inputs"
