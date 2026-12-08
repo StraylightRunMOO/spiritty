@@ -53,3 +53,24 @@ edits notes, opens a document, scrolls logs, switches to the shell and verifies
 a direct shell deep link on a new boot. It captures real ESCapade output for
 all five workspaces. Native strict builds and browser tests gate promotion.
 This branch is separate from the initial Pages consolidation.
+
+## Small-image boot transport
+
+The stock image (~4 MB) and experimental Dream image (~10 MB) are loaded
+with one ordinary GET per VM boot, using `cache: "no-store"`, rather
+than unkernel's range-backed URL disk. The host owns the bytes and exposes
+the SDK's synchronous read-only scatter-read BlockDevice interface. This is
+an intentional small-image policy, not a replacement for unkernel's lazy
+range loading of large disk images.
+
+The loader rejects non-200/partial responses, non-sector-aligned image
+lengths, and downloads larger than 32 MiB. It validates complete scatter
+requests before copying, rejects writes, and relies on the SDK for filesystem
+superblock validation. Temporary assembly can occupy up to twice the image
+size; steady-state backing storage is one complete image outside guest RAM.
+
+Regression: stock Alpine's second boot in run 48070677923 failed with
+`range 0-262143: longer than asked`; the Dream run 48070677960 passed.
+The exact server/browser cache behavior was not captured. A synthetic
+oversized 206 response exercises the failure class, and the browser test
+requires two successful boots with exactly one ordinary image GET each.
