@@ -1,5 +1,6 @@
 import { ESCapade } from "./escapade.js";
 import { attachInput } from "./input.js";
+import { attachMobileInput, bindViewport } from "./mobile.js";
 import { loadPlaygroundDisk, type PlaygroundDisk } from "./distro.js";
 
 // Narrow adapter to the pinned, separately shipped unkernel SDK. The ordinary
@@ -8,6 +9,7 @@ interface PTY {
     output: ReadableStream<Uint8Array>;
     write(bytes: Uint8Array): Promise<void>;
     close(): void | Promise<void>;
+    resize(cols: number, rows: number): void;
     readonly ended: Promise<unknown>;
 }
 interface VM {
@@ -22,7 +24,7 @@ interface SDK {
     createKernel(options: {distro: PlaygroundDisk; worker: boolean; cpus: number; memoryMiB: number}): Promise<VM>;
 }
 
-const cols = 100, rows = 40;
+const cols = 100, rows = 40; // fixed-size Charade applications
 const demos = ["offworld", "lab", "components", "motion", "dashboard", "layout", "editor", "counter", "shell"] as const;
 type Demo = typeof demos[number];
 function initialDemo(): Demo {
@@ -38,6 +40,8 @@ function rememberDemo(name: Demo): void {
 }
 const binaries = demos.filter(d => d !== "shell").map(d => "charade_" + d);
 const canvas = document.querySelector<HTMLCanvasElement>("#escapade")!;
+const stage = document.querySelector<HTMLElement>("#stage")!;
+const stopViewport = bindViewport();
 const status = document.querySelector<HTMLElement>("#status")!;
 const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-demo]"));
 const asset = (path: string) => new URL(path, location.href).href;
@@ -85,6 +89,36 @@ async function closeSession(): Promise<void> {
     }
 }
 
+// Resize the renderer and guest together. Fixed-layout examples keep their
+// logical size and can be panned; shells reflow to the available viewport.
+function layout(name: Demo): {cols: number; rows: number} {
+    if (!terminal) return {cols, rows};
+    const m = terminal.fontMetrics(), dpr = window.devicePixelRatio || 1;
+    const shell = name === "shell";
+    canvas.classList.toggle("fill", shell);
+    canvas.style.width = shell ? "100%" : (cols*m.width/dpr)+"px";
+    canvas.style.height = shell ? "100%" : (rows*m.height/dpr)+"px";
+    const w = Math.max(1, Math.round(canvas.clientWidth*dpr));
+    const h = Math.max(1, Math.round(canvas.clientHeight*dpr));
+    if (canvas.width !== w || canvas.height !== h) terminal.resizeFramebuffer();
+    const c = shell ? Math.max(2,Math.min(300,Math.floor(w/m.width))) : cols;
+    const rr = shell ? Math.max(2,Math.min(200,Math.floor(h/m.height))) : rows;
+    if (terminal.handle.cols() !== c || terminal.handle.rows() !== rr) {
+        terminal.resize(c,rr);
+    }
+    return {cols:c,rows:rr};
+}
+let lastGrid = {cols,rows};
+function resizeSession(): void {
+    if (!active || busy || disposed) return;
+    const next = layout(active.name);
+    if (next.cols !== lastGrid.cols || next.rows !== lastGrid.rows) {
+        active.pty.resize(next.cols,next.rows);
+        lastGrid = next;
+        if (!active.error && !active.ended) report("Ready · " + active.name + " · " + next.cols + " × " + next.rows);
+    }
+}
+
 async function launch(name: Demo): Promise<void> {
     if (busy || disposed || !vm || !terminal) return;
     busy = true;
@@ -92,11 +126,13 @@ async function launch(name: Demo): Promise<void> {
     try {
         await closeSession();
         terminal.reset();
-        terminal.resize(cols, rows);
+        const grid = layout(name);
+        lastGrid = grid;
+        stage.scrollTo(0,0);
         const args = name === "shell" ? (shellPath === "/bin/zsh" ? ["-i", "-l"] : ["-i"]) :
             ["-c", '/usr/local/bin/charade_"$1"; if [ "$2" = /bin/zsh ]; then exec "$2" -i -l; else exec "$2" -i; fi', "charade", name, shellPath];
         const pty = await vm.spawn(name === "shell" ? shellPath : "/bin/sh", args, {
-            cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8",
+            ...grid, env: { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8",
                 ESC_DREAM_POWERLINE: "1", ENV: "/usr/local/share/escapade/dream-shrc" },
         });
         if (disposed) { await pty.close(); return; }
@@ -132,14 +168,17 @@ async function launch(name: Demo): Promise<void> {
         })();
         for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.demo === name));
         rememberDemo(name);
-        report("Ready · " + name + " · " + cols + " × " + rows);
+        report("Ready · " + name + " · " + grid.cols + " × " + grid.rows);
     } catch (e) {
         report("Unable to start demo: " + String(e), true);
     } finally {
         busy = false;
         if (!disposed) {
             enable(true);
-            if (active) canvas.focus({preventScroll: true});
+            if (active) {
+                resizeSession();
+                if (!matchMedia("(pointer: coarse)").matches) canvas.focus({preventScroll: true});
+            }
         }
     }
 }
@@ -149,13 +188,12 @@ async function boot(): Promise<void> {
         canvas,
         options: { cols, rows, fontSize: 14, colorBg: 0x262334ff, colorFg: 0xe7e0f0ff, colorCursor: 0xad8cffff },
     });
-    const m = terminal.fontMetrics();
-    const scale = window.devicePixelRatio || 1;
-    canvas.style.width = (cols * m.width / scale) + "px";
-    canvas.style.height = (rows * m.height / scale) + "px";
-    terminal.resizeFramebuffer();
-    terminal.resize(cols, rows);
+    layout(initialDemo());
     attachInput(terminal);
+    attachMobileInput(terminal);
+    const observer = new ResizeObserver(resizeSession);
+    observer.observe(stage);
+    terminal.onDestroy(() => { observer.disconnect(); stopViewport(); });
     terminal.onData(bytes => {
         const s = active;
         if (!s || disposed || s.ended || s.error) return;
@@ -194,6 +232,7 @@ async function boot(): Promise<void> {
                 focus: document.activeElement === canvas,
                 status: status.textContent,
                 shellPath,
+                grid: lastGrid,
                 session: s ? {
                     name: s.name, trace: s.trace, inputBytes: s.inputBytes,
                     sentBytes: s.sentBytes, outputBytes: s.outputBytes,
