@@ -30,10 +30,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - run: npm ci --prefix ts
       - run: bash tools/build_playground.sh vendor/charade
-      - name: Strict native showcase compile (GCC and Clang)
+      - name: Strict native showcase model/paint test (GCC and Clang)
         run: |
           for cc in gcc clang; do
             "$cc" -std=c11 -pedantic -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -D_POSIX_C_SOURCE=200809L -Ivendor/charade/include tools/guest/charade_offworld.c -lm -o /tmp/offworld-$cc
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "/tmp/offworld-$cc" --self-test
           done
       - run: emcmake cmake -S . -B build-wasm -DESC_BUILD_WASM=ON -DESC_BUILD_EXAMPLES=OFF -DESC_FONT_BACKEND=LITE -DCMAKE_BUILD_TYPE=Release
       - run: PATH="$PWD/ts/node_modules/.bin:$PATH" cmake --build build-wasm -j2
