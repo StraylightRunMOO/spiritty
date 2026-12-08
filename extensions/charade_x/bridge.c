@@ -17,6 +17,7 @@ struct esc_chx {
     charade_x_bank banks[2];
     charade_fx_pixel *pixels;
     uint64_t *scratch;
+    uint64_t *receiver_words;
     size_t pixel_cap,scratch_cap;
     esc_chx_paint_config previous;
     uint8_t *out;
@@ -55,7 +56,7 @@ void esc_chx_destroy(esc_chx *s) {
     if(!s)return;
     for(unsigned i=0;i<3u;++i)free(s->grids[i]);
     for(unsigned i=0;i<2u;++i){free(s->banks[i].styles);free(s->banks[i].glyphs);free(s->banks[i].paints);}
-    free(s->pixels);free(s->scratch);free(s);
+    free(s->pixels);free(s->scratch);free(s->receiver_words);free(s);
 }
 esc_chx_status esc_chx_create(const esc_chx_config *c,const uint8_t peer[ESC_CHX_HELLO_BYTES],
     esc_chx_mode mode,esc_chx **out) {
@@ -89,6 +90,17 @@ esc_chx_status esc_chx_create(const esc_chx_config *c,const uint8_t peer[ESC_CHX
         if(st!=CHARADE_OK){result=status_of(st);goto fail;}
     }
     st=charade_x_receiver_init(&s->receiver,l,s->grids[0],s->grids[1],l.max_cells,s->banks);
+#ifdef CHARADE_X_SPARSE_RECEIVER
+    /* Optional local scratch, bounded even when independently negotiated
+     * max dimensions exceed the max-cell budget. Allocation failure leaves
+     * the complete reference receiver enabled. */
+    if(st==CHARADE_OK){
+        size_t words,cap=(size_t)l.max_cells/4u+64u;
+        if(charade_damage_words(l.max_width,l.max_height,&words)&&words<cap)cap=words;
+        s->receiver_words=array_alloc(cap,sizeof(*s->receiver_words));
+        if(s->receiver_words)st=charade_x_receiver_enable_sparse(&s->receiver,s->receiver_words,cap);
+    }
+#endif
     if(st==CHARADE_OK)st=charade_x_parser_init(&s->parser,&s->receiver,(charade_x_mode)mode);
     if(st!=CHARADE_OK){result=status_of(st);goto fail;}
     *out=s;return ESC_CHX_OK;
