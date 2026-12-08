@@ -1,0 +1,87 @@
+name: Alpine Dream (experimental image)
+on:
+  push:
+    branches: [feature/alpine-playground]
+    paths:
+      - '.github/workflows/alpine-dream.yml'
+      - 'tools/dream-rootfs/**'
+      - 'tools/build_dream_image.sh'
+      - 'tools/build_playground.sh'
+      - 'tools/playground_smoke.cjs'
+      - 'ts/src/playground.ts'
+      - 'src/grid_glyph.c'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: alpine-dream-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: StraylightRunMOO/charade
+          ref: a5ca70cf9ad4772804f97db5ac5104bd52efe217
+          path: vendor/charade
+      - uses: actions/checkout@v4
+        with:
+          repository: pithings/unkernel
+          ref: v0.3.0-261202-b033dc7
+          path: vendor/unkernel-src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '5.0.7'
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.16.0'
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - run: npm ci --prefix ts
+      - run: bash tools/build_playground.sh vendor/charade
+      - name: Resolve experimental signed APK bundle (not a release lock)
+        run: |
+          mkdir -p "$RUNNER_TEMP/dream-apks" "$RUNNER_TEMP/dream-qa"
+          docker run --rm --platform linux/arm64 -v "$RUNNER_TEMP/dream-apks:/out" alpine:3.24.4 sh -ec '
+            printf "%s\n" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main" "https://dl-cdn.alpinelinux.org/alpine/v3.24/community" > /etc/apk/repositories
+            apk update
+            apk fetch --recursive --output /out zsh zsh-autosuggestions zsh-syntax-highlighting
+          '
+          docker image inspect alpine:3.24.4 --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/dream-qa/resolver-image.json"
+          (cd "$RUNNER_TEMP/dream-apks" && sha256sum *.apk | sort -k2 > SHA256SUMS)
+          cp "$RUNNER_TEMP/dream-apks/SHA256SUMS" "$RUNNER_TEMP/dream-qa/apks.sha256"
+      - name: Build custom EROFS with unkernel's matching tools
+        run: |
+          erofs_bin="$(bash vendor/unkernel-src/guest/tools/erofs-utils.sh)"
+          sudo env PATH="$erofs_bin:$PATH" bash tools/build_dream_image.sh \
+            ts/public/distros/alpine.erofs "$RUNNER_TEMP/dream-apks" ts/public/guest "$RUNNER_TEMP/alpine-dream.erofs"
+          sha256sum ts/public/distros/alpine.erofs "$RUNNER_TEMP/alpine-dream.erofs" > "$RUNNER_TEMP/dream-qa/images.sha256"
+          stat -c '%n %s bytes' ts/public/distros/alpine.erofs "$RUNNER_TEMP/alpine-dream.erofs" | tee "$RUNNER_TEMP/dream-qa/image-sizes.txt"
+          cp "$RUNNER_TEMP/alpine-dream.erofs" ts/public/distros/alpine.erofs
+      - run: emcmake cmake -S . -B build-wasm -DESC_BUILD_WASM=ON -DESC_BUILD_EXAMPLES=OFF -DESC_FONT_BACKEND=LITE -DCMAKE_BUILD_TYPE=Release
+      - run: PATH="$PWD/ts/node_modules/.bin:$PATH" cmake --build build-wasm -j2
+      - run: npm run build --prefix ts
+      - run: cd ts && npx playwright install --with-deps chromium
+      - name: Boot and exercise Dream Zsh and plugins in Chromium
+        run: |
+          npm run preview --prefix ts -- --host 127.0.0.1 --port 4173 > "$RUNNER_TEMP/dream-qa/preview.log" 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/playground.html >/dev/null; then break; fi
+            sleep 1
+          done
+          ESC_QA_SHELL=/bin/zsh ESC_QA_OUT="$RUNNER_TEMP/dream-qa" node tools/playground_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dream-qa
+          path: ${{ runner.temp }}/dream-qa
+          if-no-files-found: warn
