@@ -8,6 +8,11 @@ const path = require('node:path');
     try {
         const page = await browser.newPage({viewport: {width: 1280, height: 900}});
         const errors = [];
+        const distroRequests = [];
+        page.on('request', r => {
+            if (new URL(r.url()).pathname.endsWith('/distros/alpine.erofs'))
+                distroRequests.push({url: r.url(), range: r.headers().range ?? null});
+        });
         const consoleMessages = [];
         page.on('pageerror', e => errors.push(String(e)));
         page.on('console', m => {
@@ -143,7 +148,9 @@ const path = require('node:path');
             await ready('shell', 120000);
             await wait(() => (globalThis.playgroundTrace?.()?.session?.trace || '').includes('\ue0b0'));
             assert.equal((await trace()).session.name, 'shell');
-            console.log('PASS: direct shell deep link');
+            assert.equal(distroRequests.length, 2, 'one full-image request per boot');
+            assert.ok(distroRequests.every(r => r.range === null), 'no partial image requests');
+            console.log('PASS: direct shell deep link and two full-image loads');
 
             phase = 'component switch';
             await selectDemo('components');
@@ -164,6 +171,7 @@ const path = require('node:path');
                 trace: await trace().catch(String),
                 screen: await screen().catch(String),
                 errors,
+                distroRequests,
                 console: consoleMessages,
             };
             console.error('Playground failure diagnostics:', JSON.stringify(diagnostic, null, 2));
