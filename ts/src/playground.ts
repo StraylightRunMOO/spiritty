@@ -1,5 +1,6 @@
 import { ESCapade } from "./escapade.js";
 import { attachInput } from "./input.js";
+import { loadPlaygroundDisk, type PlaygroundDisk } from "./distro.js";
 
 // Narrow adapter to the pinned, separately shipped unkernel SDK. The ordinary
 // ESCapade build stays independent of the optional Linux demo dependency.
@@ -18,7 +19,7 @@ interface VM {
 }
 interface SDK {
     checkSupport(): Promise<{ok: boolean; problems: string[]}>;
-    createKernel(options: {distro: string; worker: boolean; cpus: number; memoryMiB: number}): Promise<VM>;
+    createKernel(options: {distro: PlaygroundDisk; worker: boolean; cpus: number; memoryMiB: number}): Promise<VM>;
 }
 
 const cols = 100, rows = 40;
@@ -207,9 +208,12 @@ async function boot(): Promise<void> {
     const sdk = await import(/* @vite-ignore */ asset("./unkernel/web.mjs")) as SDK;
     const support = await sdk.checkSupport();
     if (!support.ok) throw new Error(support.problems.join("; "));
+    report("Loading Alpine filesystem…");
+    const distro = await loadPlaygroundDisk(asset("./distros/alpine.erofs"));
+    if (disposed) return;
     report("Booting Alpine (one CPU, no network)…");
     vm = await sdk.createKernel({
-        distro: asset("./distros/alpine.erofs"),
+        distro,
         worker: false, cpus: 1, memoryMiB: 128,
     });
     vm.onOutput(() => {}); // Drain the system console; UI uses a separate PTY.
