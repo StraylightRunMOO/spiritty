@@ -50,7 +50,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     suspenders
     GIT_REPOSITORY https://github.com/StraylightRunMOO/suspenders.h.git
-    GIT_TAG        e7dd9c53590ec4c75ec72ae84928c6fc3acad809
+    GIT_TAG        7db2e5607302a18ee241728673d75a5a222b0d09
 )
 
 # ---------------------------------------------------------------------------
