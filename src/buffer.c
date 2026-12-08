@@ -211,9 +211,11 @@ typedef struct {
 } esc_scrollback;
 static bool sb_init(esc_scrollback *s, size_t cap, esc_memory *memory) {
     s->memory = memory;
-    s->cap = cap;
-    s->records =
-        cap ? (esc_history_record **)esc_memory_alloc(memory, cap * sizeof *s->records) : NULL;
+    /* The ring holds pointers, not the history records themselves. */
+    if (cap > SIZE_MAX / sizeof(esc_history_record *))
+        return false;
+    s->records = cap ? esc_memory_alloc(memory, cap * sizeof(esc_history_record *)) : NULL;
+    s->cap = s->records ? cap : 0;
     return !cap || s->records;
 }
 static void sb_free(esc_scrollback *s) {
