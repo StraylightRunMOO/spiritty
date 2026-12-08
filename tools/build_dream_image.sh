@@ -51,6 +51,7 @@ grep -qxF /bin/zsh "$root/etc/shells" || echo /bin/zsh >> "$root/etc/shells"
 sed -i '/^user:/s@:[^:]*$@:/bin/zsh@' "$root/etc/passwd"
 install -m 0644 -o 1000 -g 1000 "$repo/tools/dream-rootfs/zshrc" "$root/home/user/.zshrc"
 chroot "$root" /bin/zsh -n /home/user/.zshrc
+install -D -m 0644 "$repo/tools/dream-rootfs/ashrc" "$root/usr/local/share/escapade/dream-shrc"
 mkdir -p "$root/usr/local/bin"
 for name in lab components motion dashboard layout editor counter; do
     bin="$demos/charade_$name"
@@ -65,7 +66,7 @@ done
 {
     sha256sum "$base" | cut -d' ' -f1
     cat "$apks/SHA256SUMS"
-    sha256sum "$repo/tools/dream-rootfs/zshrc" | cut -d' ' -f1
+    sha256sum "$repo/tools/dream-rootfs/zshrc" "$repo/tools/dream-rootfs/ashrc" | cut -d' ' -f1
     for name in lab components motion dashboard layout editor counter; do
         sha256sum "$demos/charade_$name" | cut -d' ' -f1
     done
@@ -73,7 +74,7 @@ done
 id="$(sha256sum "$root/usr/lib/escapade-dream-inputs" | cut -c1-24)"
 printf 'alpine-dream-%s\n' "$id" > "$root/usr/lib/kw-image"
 mkdir -p "$(dirname "$out")"
-mkfs.erofs -L kwroot -zlz4hc "$work/dream.erofs" "$root"
+mkfs.erofs -L kwroot -zzstd,level=15 "$work/dream.erofs" "$root"
 fsck.erofs --extract "$work/dream.erofs"
 mv "$work/dream.erofs" "$out"
 sha256sum "$out"
