@@ -15,6 +15,11 @@ cmake -S "$charade" -B "$root/build-guest" \
 targets=(lab components motion dashboard layout editor counter)
 for i in "${!targets[@]}"; do targets[$i]="charade_${targets[$i]}"; done
 cmake --build "$root/build-guest" -j2 --target "${targets[@]}"
+# Downstream example uses exactly the same pinned Charade headers.
+aarch64-linux-gnu-gcc -std=c11 -pedantic -Wall -Wextra -Werror -O2 -static \
+  -D_POSIX_C_SOURCE=200809L -I"$charade/include" \
+  "$root/tools/guest/charade_offworld.c" -lm -o "$root/build-guest/charade_offworld"
+targets+=(charade_offworld)
 mkdir -p "$root/ts/public/guest"
 install -m 644 "$root/tools/dream-rootfs/ashrc" "$root/ts/public/guest/dream-shrc"
 for target in "${targets[@]}"; do
