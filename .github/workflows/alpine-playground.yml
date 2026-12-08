@@ -1,7 +1,7 @@
 name: Alpine playground
 on:
   push:
-    branches: [master, feature/alpine-playground, feature/offworld-showcase]
+    branches: [master, feature/mobile-dream]
   workflow_dispatch:
     inputs:
       publish:
