@@ -1,0 +1,18 @@
+Dependency sources and immutable pins are recorded in cmake/FetchDependencies.cmake.
+
+Memento: https://github.com/StraylightRunMOO/memento
+Version 3.1.1, commit 5d61027fe061675b2945d6c5ae9a8c465cb16ada.
+The pinned README declares MIT. The header retains its original attribution.
+Halyard: https://github.com/StraylightRunMOO/halyard
+The pinned README refers to repository license terms; no standalone license file
+is included at that pin. The owned-arena adapter is generated during configuration.
+Telnetty: https://github.com/StraylightRunMOO/telnetty.h
+C release 1.2.1, commit cea57bd22d9dd1686968886ce069de2eee775d0f.
+Its upstream license is preserved in Telnetty-LICENSE.txt.
+suspenders.h: https://github.com/StraylightRunMOO/suspenders.h
+The pinned README refers to source-file license information.
+These dependencies were already selected by this project's refactor roadmap.
+
+ObelMono 1.002: assets/fonts/OFL.txt (unaltered upstream license and attribution).
+Arabic and CJK test-only subsets: test/fonts/DejaVu-LICENSE.txt and Noto-LICENSE.txt.
+Ghostty shader packs are optional fetched inputs and are not redistributed here.

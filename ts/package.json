@@ -1,0 +1,19 @@
+{
+  "name": "escapade",
+  "version": "1.0.0-rc3",
+  "private": true,
+  "type": "module",
+  "description": "ESCapade terminal emulator — TypeScript wrapper for the WASM core.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "wasm": "cmake --build ../build-wasm -j"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10"
+  }
+}

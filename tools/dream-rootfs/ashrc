@@ -1,0 +1,28 @@
+# Dream BusyBox ash profile for stock Alpine. This runs as the normal user.
+# kwtty sets HOME, USER and PATH. Preserve unkernel's shell initialization.
+if [ -r /usr/lib/kw/shrc ]; then
+    . /usr/lib/kw/shrc
+fi
+# kw-prompt.sh sets ENV for child shells; keep Dream for this session.
+export ENV=/usr/local/share/escapade/dream-shrc
+if [ "${ESC_DREAM_POWERLINE:-0}" = 1 ]; then
+    PS1='\[\033[48;2;173;140;255;38;2;38;35;52m\] charade \[\033[48;2;148;208;255;38;2;173;140;255m\]\[\033[38;2;38;35;52m\] \w \[\033[49;38;2;148;208;255m\]\[\033[0;38;2;255;106;213m\] ❯\[\033[0m\] '
+else
+    PS1='\[\033[35m\]charade \[\033[36m\]\w \[\033[0m\]> '
+fi
+export PS1
+alias ll='ls -lah --color=auto'
+alias offworld='charade_offworld'
+alias lab='charade_lab'
+alias components='charade_components'
+alias motion='charade_motion'
+alias dashboard='charade_dashboard'
+alias layout='charade_layout'
+alias editor='charade_editor'
+alias counter='charade_counter'
+demos() {
+    printf '%s\n' 'CHARADE / DREAM' 'offworld     Fictional case archive' 'lab          Interactive component laboratory' \
+        'components   Stock component specimens' 'motion       Analytic animation' \
+        'dashboard    Composition and layout' 'layout       Compact layout engine' \
+        'editor       Text editing' 'counter      Message-driven runtime'
+}

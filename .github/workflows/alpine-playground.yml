@@ -1,0 +1,89 @@
+name: Alpine playground
+on:
+  push:
+    branches: [master, feature/alpine-playground, feature/offworld-showcase]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish after browser tests and corresponding-source review
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: StraylightRunMOO/charade
+          ref: a5ca70cf9ad4772804f97db5ac5104bd52efe217
+          path: vendor/charade
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '5.0.7'
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - run: npm ci --prefix ts
+      - name: Test complete-image loader against malformed range responses
+        run: |
+          mkdir -p /tmp/esc-distro-test
+          ts/node_modules/.bin/tsc --strict --target ES2022 --module ES2022 --lib ES2022,DOM --outDir /tmp/esc-distro-test ts/src/distro.ts
+          mv /tmp/esc-distro-test/distro.js /tmp/esc-distro-test/distro.mjs
+          node tools/distro_smoke.mjs /tmp/esc-distro-test/distro.mjs
+      - run: bash tools/build_playground.sh vendor/charade
+      - name: Strict native showcase model/paint test (GCC and Clang)
+        run: |
+          for cc in gcc clang; do
+            "$cc" -std=c11 -pedantic -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -D_POSIX_C_SOURCE=200809L -Ivendor/charade/include tools/guest/charade_offworld.c -lm -o /tmp/offworld-$cc
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "/tmp/offworld-$cc" --self-test
+          done
+      - run: emcmake cmake -S . -B build-wasm -DESC_BUILD_WASM=ON -DESC_BUILD_EXAMPLES=OFF -DESC_FONT_BACKEND=LITE -DCMAKE_BUILD_TYPE=Release
+      - run: PATH="$PWD/ts/node_modules/.bin:$PATH" cmake --build build-wasm -j2
+      - run: npm run build --prefix ts
+      - run: cd ts && npx playwright install --with-deps chromium
+      - name: Test static production build without isolation headers
+        run: |
+          npm run preview --prefix ts -- --host 127.0.0.1 --port 4173 --base /spiritty/ > /tmp/esc-preview.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/spiritty/playground.html >/dev/null; then break; fi
+            sleep 1
+          done
+          mkdir -p /tmp/playground-qa
+          curl --fail --silent --show-error -o /tmp/playground-qa/alpine.check http://127.0.0.1:4173/spiritty/distros/alpine.erofs
+          cmp /tmp/playground-qa/alpine.check ts/dist/distros/alpine.erofs
+          rm /tmp/playground-qa/alpine.check
+          ESC_QA_URL=http://127.0.0.1:4173/spiritty/ ESC_QA_OUT=/tmp/playground-qa node tools/playground_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playground-qa
+          path: /tmp/playground-qa
+      - uses: actions/upload-pages-artifact@v3
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.ESC_PLAYGROUND_PUBLISH_SHA == github.sha)
+        with:
+          path: ts/dist
+  deploy:
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.ESC_PLAYGROUND_PUBLISH_SHA == github.sha)
+    needs: build
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Deploy verified playground
+        uses: actions/deploy-pages@v4
+        id: deployment

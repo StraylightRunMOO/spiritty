@@ -1,0 +1,3 @@
+Checks: '-*,cert-*,bugprone-*,performance-*,-bugprone-easily-swappable-parameters'
+HeaderFilterRegex: '/(src|include/escapade)/'
+FormatStyle: none

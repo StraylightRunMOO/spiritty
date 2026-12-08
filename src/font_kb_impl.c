@@ -1,0 +1,3 @@
+/* Third-party implementation isolated from ESCapade wrapper warnings. */
+#define KB_TEXT_SHAPE_IMPLEMENTATION
+#include <kb_text_shape.h>

@@ -1,0 +1,6 @@
+build*
+ts/dist/
+ts/node_modules
+.claude/
+ts/src/wasm/escapade.mjs
+ts/src/wasm/escapade.wasm

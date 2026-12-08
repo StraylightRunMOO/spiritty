@@ -1,0 +1,20 @@
+"""Compile and run independent installed C/C++ consumers."""
+import pathlib,subprocess,sys,tempfile
+with tempfile.TemporaryDirectory(prefix='esc-install-check-') as tmp:
+ p=pathlib.Path(tmp)
+ (p/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.16)
+project(consumer C CXX)
+find_package(ESCapade 1 REQUIRED)
+add_executable(c_consumer main.c)
+add_executable(cpp_consumer main.cpp)
+target_link_libraries(c_consumer PRIVATE ESCapade::escapade)
+target_link_libraries(cpp_consumer PRIVATE ESCapade::escapade)
+set_target_properties(cpp_consumer PROPERTIES CXX_STANDARD 17)
+target_compile_options(cpp_consumer PRIVATE -fno-exceptions -fno-rtti)
+''')
+ (p/'main.c').write_text('#include <escapade/escapade.h>\n#include <string.h>\nint main(void){esc_terminal* t=esc_terminal_create(0);if(!t)return 1;esc_terminal_write(t,(const uint8_t*)"ok",2);esc_terminal_destroy(t);return strcmp(esc_version(),"1.0.0-rc3");}\n')
+ (p/'main.cpp').write_text('#include <escapade/escapade.hpp>\nint main(){escapade::Terminal t;return t.valid()?0:1;}\n')
+ subprocess.run(['cmake','-S',str(p),'-B',str(p/'build'),'-DCMAKE_PREFIX_PATH='+str(pathlib.Path(sys.argv[1]).resolve())],check=True)
+ subprocess.run(['cmake','--build',str(p/'build'),'-j2'],check=True)
+ for exe in ['c_consumer','cpp_consumer']:subprocess.run([str(p/'build'/exe)],check=True)
+ print('PASS: installed C and C++ consumers')

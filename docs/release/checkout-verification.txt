@@ -1,0 +1,54 @@
+ESCapade 1.0.0-rc3 — final checkout verification
+
+/home/damus/Projects/escapade
+
+Memento v3.1.1: 5d61027fe061675b2945d6c5ae9a8c465cb16ada
+
+Fresh builds used cached, pinned dependency source overrides via /tmp/esc-offline.cmake.
+
+Native CTest
+Internal ctest changing into directory: /home/damus/Projects/escapade/build-final
+Test project /home/damus/Projects/escapade/build-final
+    Start 1: escapade_tests
+1/4 Test #1: escapade_tests ...................   Passed    0.61 sec
+    Start 2: escapade_facade_test
+2/4 Test #2: escapade_facade_test .............   Passed    0.02 sec
+    Start 3: native_render
+3/4 Test #3: native_render ....................   Passed    0.21 sec
+    Start 4: network_replay
+4/4 Test #4: network_replay ...................   Passed    0.35 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   1.20 sec
+
+Installed consumers
+PASS: installed C and C++ consumers
+
+WASM and TypeScript
+rendering chunks...
+computing gzip size...
+dist/index.html                         0.88 kB │ gzip:  0.48 kB
+dist/assets/escapade-D5gPK7Ps.wasm  3,106.17 kB
+dist/assets/index-pAeeUbja.js           7.93 kB │ gzip:  3.21 kB │ map:  24.19 kB
+dist/assets/escapade-BXePtAxA.js       43.01 kB │ gzip: 15.59 kB │ map: 161.23 kB
+✓ built in 944ms
+
+Browser acceptance
+PASS: WebGL boot, keyboard echo, Unicode selection, copied fallback fonts, styles, shader replacement, DPI, clipboard, mobile viewport, destruction; no app errors
+
+Native GLFW acceptance
+PASS: actual GLFW/ImGui window, keyboard to TCP peer, mouse drag, clipboard copy/paste, resize, normal close
+
+Clang-Tidy
+[1/4] Processing file /home/damus/Projects/escapade/src/buffer.c.
+[2/4] Processing file /home/damus/Projects/escapade/src/parser.c.
+[3/4] Processing file /home/damus/Projects/escapade/src/terminal.c.
+[4/4] Processing file /home/damus/Projects/escapade/src/selection.c.
+
+Fuzzing
+Done 4666 runs in 31 second(s)
+Done 2554 runs in 31 second(s)
+
+Regenerated artifact differences before documentation update: none.
+No push, publication or tag. macOS and remote CI remain pending.

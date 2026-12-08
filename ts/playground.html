@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charade / ESCapade — Dream playground</title>
+<style>
+:root { color-scheme:dark; background:#262334; color:#e7e0f0; font:14px ui-monospace,monospace; }
+* { box-sizing:border-box; }
+body { margin:0; padding:clamp(12px,3vw,36px); }
+main { max-width:1200px; margin:auto; }
+header { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+h1 { font-size:24px; margin:0; color:#ad8cff; }
+a { color:#94d0ff; }
+p { line-height:1.5; }
+nav { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
+button { font:inherit; color:#e7e0f0; background:#39334d; border:1px solid #61567a; border-radius:6px; padding:8px 12px; cursor:pointer; }
+button:hover:not(:disabled),button:focus-visible { border-color:#ff6ad5; }
+button:disabled { opacity:.45; cursor:default; }
+button[aria-pressed=true] { color:#262334; background:#ad8cff; }
+#stage { overflow:auto; border:1px solid #61567a; border-radius:8px; background:#262334; }
+canvas { display:block; width:900px; height:640px; outline:none; }
+canvas:focus-visible { outline:2px solid #94d0ff; outline-offset:-2px; }
+#status { min-height:1.5em; color:#94d0ff; }
+#status[data-error=true] { color:#ff91c4; }
+small { color:#b9afcb; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>Charade / Dream</h1><small>ESCapade · Alpine Linux · unkernel</small></header>
+<p>Real C11 programs, running in Linux on your device. No remote shell or guest network.</p>
+<nav aria-label="Demo selection">
+<button data-demo="offworld" disabled>OFFWORLD demo</button>
+<button data-demo="shell" disabled>Alpine shell</button>
+<button id="restart">Restart</button>
+</nav>
+<details>
+<summary>Individual Charade specimens</summary>
+<nav aria-label="Component specimens">
+<button data-demo="lab" disabled>Component lab</button>
+<button data-demo="components" disabled>Stock components</button>
+<button data-demo="motion" disabled>Motion</button>
+<button data-demo="dashboard" disabled>Dashboard</button>
+<button data-demo="layout" disabled>Layout</button>
+<button data-demo="editor" disabled>Editor</button>
+<button data-demo="counter" disabled>Counter</button>
+</nav>
+</details>
+<p id="status" role="status" aria-live="polite">Preparing terminal…</p>
+<div id="stage"><canvas id="escapade" tabindex="0" aria-label="Interactive Linux terminal"></canvas></div>
+<p><small>OFFWORLD: Tab or click the terminal tabs to switch workspaces; Esc or Ctrl-Q returns to the guest shell. Share the current URL to open the same mode. Fictional records, offline only. Scroll horizontally on small screens. The ANSI demo does not negotiate CHARADE-X.</small></p>
+<p><a href="./">ESCapade baseline demo</a> · <a href="https://github.com/StraylightRunMOO/charade/blob/main/COMPONENTS.md">Component documentation</a> · <a href="./notices/">Distribution notices</a></p>
+</main>
+<script type="module" src="./src/playground.ts"></script>
+</body>
+</html>
