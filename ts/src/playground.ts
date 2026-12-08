@@ -22,8 +22,19 @@ interface SDK {
 }
 
 const cols = 100, rows = 40;
-const demos = ["lab", "components", "motion", "dashboard", "layout", "editor", "counter", "shell"] as const;
+const demos = ["offworld", "lab", "components", "motion", "dashboard", "layout", "editor", "counter", "shell"] as const;
 type Demo = typeof demos[number];
+function initialDemo(): Demo {
+    const mode = new URLSearchParams(location.search).get("mode");
+    if (mode === "shell") return "shell";
+    if (mode === "demo" || mode === null) return "offworld";
+    return demos.find(d => d === mode) ?? "offworld";
+}
+function rememberDemo(name: Demo): void {
+    const url = new URL(location.href);
+    url.searchParams.set("mode", name === "offworld" ? "demo" : name);
+    history.replaceState(null, "", url);
+}
 const binaries = demos.filter(d => d !== "shell").map(d => "charade_" + d);
 const canvas = document.querySelector<HTMLCanvasElement>("#escapade")!;
 const status = document.querySelector<HTMLElement>("#status")!;
@@ -119,6 +130,7 @@ async function launch(name: Demo): Promise<void> {
             }
         })();
         for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.demo === name));
+        rememberDemo(name);
         report("Ready · " + name + " · " + cols + " × " + rows);
     } catch (e) {
         report("Unable to start demo: " + String(e), true);
@@ -227,7 +239,7 @@ async function boot(): Promise<void> {
     ], { user: "root" });
     if (zsh.exitCode === 0) shellPath = "/bin/zsh";
     if (disposed) { vm.stop(); return; }
-    await launch("lab");
+    await launch(initialDemo());
 }
 
 for (const b of buttons) b.addEventListener("click", () => {
