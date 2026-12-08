@@ -602,8 +602,17 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
         if (p->nparams > 0 && p->params[0] == 6) {
             /* CPR — Cursor Position Report */
             char rpt[32];
-            int len =
-                snprintf(rpt, sizeof rpt, "\x1b[%d;%dR", t->cursor.row + 1, t->cursor.col + 1);
+            const int row = t->cursor.row + 1;
+            const int col = t->cursor.col + 1;
+            /* First-row CPRs at columns 2..8 collide with modified F3
+             * encodings (CSI 1;modifier R). BusyBox read_key can swallow
+             * following keystrokes while parsing such prefixes. ECMA-48
+             * permits insignificant leading zeroes in numeric parameters.
+             * Pad only the ambiguous row parameter; preserve all other
+             * reports and never change the actual cursor coordinates. */
+            const char *format = row == 1 && col >= 2 && col <= 8
+                                     ? "\x1b[%02d;%dR" : "\x1b[%d;%dR";
+            int len = snprintf(rpt, sizeof rpt, format, row, col);
             if (len > 0) {
                 esc_event ev = {
                     .kind = ESC_EV_DATA,
