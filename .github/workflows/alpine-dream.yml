@@ -9,9 +9,8 @@ on:
       - 'tools/build_dream_image.sh'
       - 'tools/build_playground.sh'
       - 'tools/playground_smoke.cjs'
+      - 'tools/browser_smoke.cjs'
       - 'ts/**'
-      - 'ts/src/playground.ts'
-      - 'ts/src/distro.ts'
       - 'tools/distro_smoke.mjs'
       - 'src/grid_glyph.c'
   workflow_dispatch:
