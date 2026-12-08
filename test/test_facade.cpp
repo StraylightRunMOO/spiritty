@@ -4,11 +4,14 @@
 int main() {
     int calls = 0;
     escapade::Terminal moved;
+    assert(moved.valid());
     {
         escapade::Terminal original;
+        assert(original.valid());
         original.on_event([&](const esc_event &) { ++calls; });
         moved = std::move(original);
     }
+    assert(moved.valid());
     esc_terminal_send_key(moved.raw(), "x", 1);
     assert(calls == 1);
     escapade::Terminal constructed(std::move(moved));
