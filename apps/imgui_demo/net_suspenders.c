@@ -4,7 +4,8 @@
 #define _GNU_SOURCE
 #include "memento.h"
 #define SUSPENDERS_IMPLEMENTATION
-#include "suspenders_pump.h"
+#define SUSPENDERS_NONBLOCKING_RUN
+#include "suspenders.h"
 #define TELNETTY_IMPLEMENTATION
 #define TELNETTY_OPTIONS_IMPLEMENTATION
 #include "net.h"
