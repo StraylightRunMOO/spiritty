@@ -7,6 +7,7 @@ interface PTY {
     output: ReadableStream<Uint8Array>;
     write(bytes: Uint8Array): Promise<void>;
     close(): void | Promise<void>;
+    readonly ended: Promise<unknown>;
 }
 interface VM {
     onOutput(callback: (bytes: Uint8Array) => void): unknown;
@@ -35,7 +36,23 @@ const report = (message: string, error = false) => {
 const enable = (yes: boolean) => { for (const b of buttons) b.disabled = !yes; };
 let terminal: ESCapade | undefined;
 let vm: VM | undefined;
-let active: { pty: PTY; reader: ReadableStreamDefaultReader<Uint8Array>; pump: Promise<void>; writes: Promise<void>; queued: number } | undefined;
+interface Session {
+    name: Demo;
+    pty: PTY;
+    reader: ReadableStreamDefaultReader<Uint8Array>;
+    pump: Promise<void>;
+    writes: Promise<void>;
+    queued: number;
+    decoder: TextDecoder;
+    trace: string;
+    inputBytes: number;
+    sentBytes: number;
+    outputBytes: number;
+    ended: string | null;
+    error: string | null;
+}
+let active: Session | undefined;
+const qa = new URLSearchParams(location.search).get("qa") === "1";
 let busy = false;
 let disposed = false;
 let shellPath = "/bin/sh";
@@ -64,23 +81,37 @@ async function launch(name: Demo): Promise<void> {
         await closeSession();
         terminal.reset();
         terminal.resize(cols, rows);
-        const args = name === "shell" ? ["-l"] :
-            ["-c", '/usr/local/bin/charade_"$1"; exec "$2" -l', "charade", name, shellPath];
+        const args = name === "shell" ? ["-i", "-l"] :
+            ["-c", '/usr/local/bin/charade_"$1"; exec "$2" -i -l', "charade", name, shellPath];
         const pty = await vm.spawn(name === "shell" ? shellPath : "/bin/sh", args, {
             cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
         });
         if (disposed) { await pty.close(); return; }
         const reader = pty.output.getReader();
-        const session = { pty, reader, pump: Promise.resolve(), writes: Promise.resolve(), queued: 0 };
+        const session: Session = {
+            name, pty, reader, pump: Promise.resolve(), writes: Promise.resolve(), queued: 0,
+            decoder: new TextDecoder(), trace: "", inputBytes: 0, sentBytes: 0,
+            outputBytes: 0, ended: null, error: null,
+        };
         active = session;
+        void pty.ended.then(result => {
+            session.ended = JSON.stringify(result) ?? "ended";
+            if (active === session && !disposed) report("Session ended · " + name);
+        }, e => {
+            session.error = String(e);
+            if (active === session && !disposed) report("PTY ended: " + String(e), true);
+        });
         session.pump = (async () => {
             try {
                 while (active === session) {
                     const {value, done} = await reader.read();
                     if (done || active !== session) break;
+                    session.outputBytes += value.byteLength;
+                    if (qa) session.trace = (session.trace + session.decoder.decode(value, {stream: true})).slice(-32768);
                     terminal?.write(value);
                 }
             } catch (e) {
+                session.error = String(e);
                 if (active === session && !disposed) report(String(e), true);
             } finally {
                 reader.releaseLock();
@@ -88,12 +119,14 @@ async function launch(name: Demo): Promise<void> {
         })();
         for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.demo === name));
         report("Ready · " + name + " · " + cols + " × " + rows);
-        canvas.focus();
     } catch (e) {
         report("Unable to start demo: " + String(e), true);
     } finally {
         busy = false;
-        if (!disposed) enable(true);
+        if (!disposed) {
+            enable(true);
+            if (active) canvas.focus({preventScroll: true});
+        }
     }
 }
 
@@ -111,26 +144,48 @@ async function boot(): Promise<void> {
     attachInput(terminal);
     terminal.onData(bytes => {
         const s = active;
-        if (!s || disposed || s.queued + bytes.byteLength > 65536) return;
+        if (!s || disposed || s.ended || s.error) return;
+        if (s.queued + bytes.byteLength > 65536) {
+            report("PTY input queue full; input rejected", true);
+            return;
+        }
         const copy = bytes.slice(); // Callback storage is borrowed.
         s.queued += copy.byteLength;
+        s.inputBytes += copy.byteLength;
         s.writes = s.writes.then(async () => {
-            if (active === s && !disposed) await s.pty.write(copy);
+            if (active === s && !disposed && !s.ended) {
+                await s.pty.write(copy);
+                s.sentBytes += copy.byteLength;
+            }
         }).catch(e => {
+            s.error = String(e);
             if (active === s && !disposed) report("PTY write: " + String(e), true);
         }).finally(() => { s.queued -= copy.byteLength; });
     });
     // Opt-in readback for integration tests only; no kernel or writable host
     // handle is exposed. Selection follows the same path as normal copy.
-    if (new URLSearchParams(location.search).get("qa") === "1") {
+    if (qa) {
         (globalThis as unknown as { playgroundScreen: () => string }).playgroundScreen = () => {
             const t = terminal;
             if (!t || disposed) return "";
             t.selectionBegin(0, 0, 1);
-            t.selectionExtend(rows - 1, cols - 1);
+            t.selectionExtend(t.handle.rows() - 1, t.handle.cols() - 1);
             const text = t.selectionText();
             t.selectionClear();
             return text;
+        };
+        (globalThis as unknown as { playgroundTrace: () => unknown }).playgroundTrace = () => {
+            const s = active;
+            return {
+                focus: document.activeElement === canvas,
+                status: status.textContent,
+                shellPath,
+                session: s ? {
+                    name: s.name, trace: s.trace, inputBytes: s.inputBytes,
+                    sentBytes: s.sentBytes, outputBytes: s.outputBytes,
+                    queued: s.queued, ended: s.ended, error: s.error,
+                } : null,
+            };
         };
     }
     terminal.start();
