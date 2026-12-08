@@ -393,8 +393,72 @@ static charade_status run(charade_posix_terminal *term)
     TRY(charade_compact_program_init(&program,&cfg,&screen,view,true));
     return charade_program_run(&program.loop);
 }
-int main(void)
+/* Exercise the real model and paint path without a PTY or browser. */
+static charade_status self_test(void)
 {
+    model m={0};
+    charade_compact pool;
+    charade_compact_canvas canvas;
+    charade_paint paint;
+    charade_msg msg={0};
+    TRY(init_model(&m));
+    TRY(charade_compact_init(&pool,styles,COUNT(styles),ss,COUNT(ss),glyphs,COUNT(glyphs),gs,COUNT(gs)));
+    TRY(charade_compact_canvas_init(&canvas,&pool,back,N,W,H,0));
+    TRY(charade_paint_init(&paint,&canvas));
+    TRY(view(&m,&paint,NULL));
+    msg.type=CHARADE_MSG_KEY;
+    msg.as.key.code=CHARADE_KEY_RIGHT;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.pages.page!=1u||m.table.rows[0].id!=5u)return CHARADE_ERR_STATE;
+    msg.as.key.code=CHARADE_KEY_TAB;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.nav.active!=1u)return CHARADE_ERR_STATE;
+    static const char name[]="Rachael";
+    msg.as.key.code=CHARADE_KEY_RUNE;
+    for(size_t i=0;i<sizeof name-1u;++i){
+        msg.as.key.rune=(uint32_t)(unsigned char)name[i];
+        TRY(update(&m,&msg,NULL,NULL));
+    }
+    if(m.registry.visible_count!=1u||m.registry.selected!=4u)return CHARADE_ERR_STATE;
+    TRY(view(&m,&paint,NULL));
+    msg.as.key.code=CHARADE_KEY_TAB;msg.as.key.rune=0;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.nav.active!=2u)return CHARADE_ERR_STATE;
+    size_t previous=m.editor.len;
+    msg.as.key.code=CHARADE_KEY_RUNE;msg.as.key.rune='X';
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.editor.len!=previous+1u)return CHARADE_ERR_STATE;
+    TRY(view(&m,&paint,NULL));
+    msg.as.key.code=CHARADE_KEY_TAB;msg.as.key.rune=0;
+    TRY(update(&m,&msg,NULL,NULL));
+    msg.as.key.code=CHARADE_KEY_DOWN;
+    TRY(update(&m,&msg,NULL,NULL));
+    msg.as.key.code=CHARADE_KEY_ENTER;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.document!=1u)return CHARADE_ERR_STATE;
+    TRY(view(&m,&paint,NULL));
+    msg.as.key.code=CHARADE_KEY_TAB;
+    TRY(update(&m,&msg,NULL,NULL));
+    msg.as.key.code=CHARADE_KEY_END;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.nav.active!=4u||m.logs.y_offset==0u)return CHARADE_ERR_STATE;
+    TRY(view(&m,&paint,NULL));
+    memset(&msg,0,sizeof msg);
+    msg.type=CHARADE_MSG_TICK;msg.as.tick.id=1;msg.as.tick.time_ms=1000;
+    TRY(update(&m,&msg,NULL,NULL));
+    msg.as.tick.time_ms=2000;
+    TRY(update(&m,&msg,NULL,NULL));
+    if(m.watch.elapsed_ms!=1000u||m.countdown.remaining_ms!=59000u)return CHARADE_ERR_STATE;
+    return CHARADE_OK;
+}
+int main(int argc,char **argv)
+{
+    if(argc==2 && strcmp(argv[1],"--self-test")==0){
+        charade_status st=self_test();
+        if(st!=CHARADE_OK)fprintf(stderr,"OFFWORLD self-test: %s\n",charade_status_string(st));
+        else puts("PASS: OFFWORLD model, navigation and five compact views");
+        return st==CHARADE_OK?0:1;
+    }
     charade_posix_terminal term;
     charade_status st=charade_posix_init(&term,STDIN_FILENO,STDOUT_FILENO,true);
     if(st==CHARADE_OK){
