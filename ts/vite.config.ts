@@ -14,7 +14,8 @@ import { defineConfig } from "vite";
  */
 export default defineConfig({
     root: ".",
-    publicDir: false,
+    base: "./",
+    publicDir: "public",
     server: {
         port: 5173,
         strictPort: true,
@@ -30,6 +31,7 @@ export default defineConfig({
         outDir: "dist",
         emptyOutDir: true,
         sourcemap: true,
+        rollupOptions: { input: { main: "index.html", playground: "playground.html" } },
     },
     assetsInclude: ["**/*.wasm"],
 });
