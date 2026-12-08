@@ -40,14 +40,6 @@ add_executable(escapade_demo
 
 # Network backend — exactly one TU.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ESC_USE_SUSPENDERS)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/prepare_suspenders.py"
-        "${suspenders_SOURCE_DIR}/include/suspenders.h" "${CMAKE_CURRENT_BINARY_DIR}/suspenders_pump.h"
-        RESULT_VARIABLE ESC_GENERATE_RESULT)
-    if(NOT ESC_GENERATE_RESULT EQUAL 0)
-        message(FATAL_ERROR "ESCapade network adapter generation failed")
-    endif()
-    target_include_directories(escapade_demo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_sources(escapade_demo PRIVATE net_suspenders.c)
     # suspenders.h uses Memento on its dedicated worker; the core's
     # memory.c provides the single allocator implementation.
