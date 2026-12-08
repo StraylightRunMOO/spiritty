@@ -119,6 +119,19 @@ async function boot(): Promise<void> {
             if (active === s && !disposed) report("PTY write: " + String(e), true);
         }).finally(() => { s.queued -= copy.byteLength; });
     });
+    // Opt-in readback for integration tests only; no kernel or writable host
+    // handle is exposed. Selection follows the same path as normal copy.
+    if (new URLSearchParams(location.search).get("qa") === "1") {
+        (globalThis as unknown as { playgroundScreen: () => string }).playgroundScreen = () => {
+            const t = terminal;
+            if (!t || disposed) return "";
+            t.selectionBegin(0, 0, 1);
+            t.selectionExtend(rows - 1, cols - 1);
+            const text = t.selectionText();
+            t.selectionClear();
+            return text;
+        };
+    }
     terminal.start();
 
     report("Checking Linux WebAssembly support…");
