@@ -215,7 +215,7 @@ static bool sb_init(esc_scrollback *s, size_t cap, esc_memory *memory) {
     const size_t slot_size = sizeof *s->records; /* NOLINT(bugprone-sizeof-expression) */
     if (cap > SIZE_MAX / slot_size)
         return false;
-    s->records = cap ? esc_memory_alloc(memory, cap * slot_size) : NULL;
+    s->records = cap ? (esc_history_record **)esc_memory_alloc(memory, cap * slot_size) : NULL;
     s->cap = s->records ? cap : 0;
     return !cap || s->records;
 }
