@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
         await page.goto(new URL('playground.html?qa=1', base).href);
         assert.equal(await page.evaluate(() => crossOriginIsolated), false, 'simulate GitHub Pages');
         await page.waitForFunction(() => document.querySelector('#status')?.textContent?.startsWith('Ready · lab') ||
-            document.querySelector('#status')?.getAttribute('data-error') === 'true', {timeout: 120000}).catch(async e => {
+            document.querySelector('#status')?.getAttribute('data-error') === 'true', undefined, {timeout: 120000}).catch(async e => {
                 throw new Error(await page.locator('#status').textContent() + ': ' + e);
             });
         assert.match(await page.locator('#status').textContent(), /^Ready · lab/);
