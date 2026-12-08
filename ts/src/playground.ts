@@ -1,0 +1,151 @@
+import { ESCapade } from "./escapade.js";
+import { attachInput } from "./input.js";
+
+type SDK = typeof import("unkernel/web");
+type VM = Awaited<ReturnType<SDK["createKernel"]>>;
+type PTY = Awaited<ReturnType<VM["spawn"]>>;
+
+const cols = 100, rows = 40;
+const demos = ["lab", "components", "motion", "dashboard", "layout", "editor", "counter", "shell"] as const;
+type Demo = typeof demos[number];
+const binaries = demos.filter(d => d !== "shell").map(d => "charade_" + d);
+const canvas = document.querySelector<HTMLCanvasElement>("#escapade")!;
+const status = document.querySelector<HTMLElement>("#status")!;
+const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-demo]"));
+const asset = (path: string) => new URL(path, location.href).href;
+const report = (message: string, error = false) => {
+    status.textContent = message;
+    status.dataset.error = String(error);
+};
+const enable = (yes: boolean) => { for (const b of buttons) b.disabled = !yes; };
+let terminal: ESCapade | undefined;
+let vm: VM | undefined;
+let active: { pty: PTY; reader: ReadableStreamDefaultReader<Uint8Array>; pump: Promise<void>; writes: Promise<void>; queued: number } | undefined;
+let busy = false;
+let disposed = false;
+
+async function getBytes(path: string): Promise<Uint8Array> {
+    const res = await fetch(asset(path));
+    if (!res.ok) throw new Error(path + ": HTTP " + res.status);
+    return new Uint8Array(await res.arrayBuffer());
+}
+
+async function closeSession(): Promise<void> {
+    const old = active;
+    active = undefined; // Input and output from the previous generation are ignored.
+    if (!old) return;
+    try { await old.pty.close(); } finally {
+        await old.reader.cancel().catch(() => {});
+        await old.pump.catch(() => {});
+    }
+}
+
+async function launch(name: Demo): Promise<void> {
+    if (busy || disposed || !vm || !terminal) return;
+    busy = true;
+    enable(false);
+    try {
+        await closeSession();
+        terminal.reset();
+        terminal.resize(cols, rows);
+        const args = name === "shell" ? ["-l"] :
+            ["-c", "/usr/local/bin/charade_" + name + "; exec /bin/sh -l"];
+        const pty = await vm.spawn("/bin/sh", args, {
+            cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
+        });
+        if (disposed) { await pty.close(); return; }
+        const reader = pty.output.getReader();
+        const session = { pty, reader, pump: Promise.resolve(), writes: Promise.resolve(), queued: 0 };
+        active = session;
+        session.pump = (async () => {
+            try {
+                while (active === session) {
+                    const {value, done} = await reader.read();
+                    if (done || active !== session) break;
+                    terminal?.write(value);
+                }
+            } catch (e) {
+                if (active === session && !disposed) report(String(e), true);
+            } finally {
+                reader.releaseLock();
+            }
+        })();
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.demo === name));
+        report("Ready · " + name + " · " + cols + " × " + rows);
+        canvas.focus();
+    } catch (e) {
+        report("Unable to start demo: " + String(e), true);
+    } finally {
+        busy = false;
+        if (!disposed) enable(true);
+    }
+}
+
+async function boot(): Promise<void> {
+    terminal = await ESCapade.create({
+        canvas,
+        options: { cols, rows, fontSize: 14, colorBg: 0x262334ff, colorFg: 0xe7e0f0ff, colorCursor: 0xad8cffff },
+    });
+    const m = terminal.fontMetrics();
+    const scale = window.devicePixelRatio || 1;
+    canvas.style.width = (cols * m.width / scale) + "px";
+    canvas.style.height = (rows * m.height / scale) + "px";
+    terminal.resizeFramebuffer();
+    terminal.resize(cols, rows);
+    attachInput(terminal);
+    terminal.onData(bytes => {
+        const s = active;
+        if (!s || disposed || s.queued + bytes.byteLength > 65536) return;
+        const copy = bytes.slice(); // Callback storage is borrowed.
+        s.queued += copy.byteLength;
+        s.writes = s.writes.then(async () => {
+            if (active === s && !disposed) await s.pty.write(copy);
+        }).catch(e => {
+            if (active === s && !disposed) report("PTY write: " + String(e), true);
+        }).finally(() => { s.queued -= copy.byteLength; });
+    });
+    terminal.start();
+
+    report("Checking Linux WebAssembly support…");
+    const sdk: SDK = await import(/* @vite-ignore */ asset("./unkernel/web.mjs"));
+    const support = await sdk.checkSupport();
+    if (!support.ok) throw new Error(support.problems.join("; "));
+    const files: Record<string, Uint8Array> = {};
+    await Promise.all(binaries.map(async name => { files[name] = await getBytes("./guest/" + name); }));
+    report("Booting Alpine (one CPU, no network)…");
+    vm = await sdk.createKernel({
+        distro: asset("./distros/alpine.erofs"),
+        worker: false, cpus: 1, memoryMiB: 128,
+    });
+    vm.onOutput(() => {}); // Drain the system console; UI uses a separate PTY.
+    const mount = await vm.mount("/mnt/charade", files, { readOnly: true });
+    try {
+        const installed = await vm.exec("/bin/sh", ["-c",
+            "set -eu; mkdir -p /usr/local/bin; for p in /mnt/charade/charade_*; do cp \"$p\" /usr/local/bin/; chmod 755 \"/usr/local/bin/${p##*/}\"; done"
+        ], { user: "root" });
+        if (installed.exitCode !== 0) throw new Error("Guest install failed: " + installed.stderr);
+    } finally {
+        await mount.unmount();
+    }
+    if (disposed) return;
+    await launch("lab");
+}
+
+for (const b of buttons) b.addEventListener("click", () => {
+    const name = b.dataset.demo as Demo;
+    if (demos.includes(name)) void launch(name);
+});
+document.querySelector("#restart")!.addEventListener("click", () => location.reload());
+window.addEventListener("pagehide", e => {
+    if (e.persisted) return;
+    disposed = true;
+    void closeSession().catch(() => {});
+    vm?.stop();
+    terminal?.destroy();
+});
+boot().catch(e => {
+    enable(false);
+    report("Playground unavailable: " + String(e), true);
+    console.error(e);
+    vm?.stop();
+});
