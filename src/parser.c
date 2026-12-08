@@ -610,10 +610,10 @@ static void esc_csi_dispatch(esc_parser *p, uint8_t final_byte) {
              * permits insignificant leading zeroes in numeric parameters.
              * Pad only the ambiguous row parameter; preserve all other
              * reports and never change the actual cursor coordinates. */
-            const char *format = row == 1 && col >= 2 && col <= 8
-                                     ? "\x1b[%02d;%dR" : "\x1b[%d;%dR";
-            int len = snprintf(rpt, sizeof rpt, format, row, col);
-            if (len > 0) {
+            int len = row == 1 && col >= 2 && col <= 8
+                          ? snprintf(rpt, sizeof rpt, "\x1b[01;%dR", col)
+                          : snprintf(rpt, sizeof rpt, "\x1b[%d;%dR", row, col);
+            if (len > 0 && (size_t)len < sizeof rpt) {
                 esc_event ev = {
                     .kind = ESC_EV_DATA,
                     .as.data.bytes = (const uint8_t *)rpt,
