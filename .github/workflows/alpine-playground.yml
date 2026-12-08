@@ -1,7 +1,7 @@
 name: Alpine playground
 on:
   push:
-    branches: [feature/alpine-playground]
+    branches: [master, feature/alpine-playground]
   workflow_dispatch:
     inputs:
       publish:
@@ -61,6 +61,9 @@ jobs:
   deploy:
     if: (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.ESC_PLAYGROUND_PUBLISH_SHA == github.sha)
     needs: build
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
