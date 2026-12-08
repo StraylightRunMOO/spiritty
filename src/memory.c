@@ -2,9 +2,23 @@
  * Keep that dependency here; each terminal/buffer owns and tears down its heap.
  * Objects stay on their creating thread. No process-wide shutdown or TLS heap. */
 #define _GNU_SOURCE
+#if defined(__APPLE__)
+/* Request Darwin's anonymous mmap flags before any system header.
+ * In strict C11 mode the POSIX feature set may hide MAP_ANON;
+ * the pinned allocator's fallback is the Linux numeric value. */
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
 #define MEMENTO_IMPLEMENTATION
 #define MEMENTO_DEBUG 0
 #include "internal.h"
+#if defined(__APPLE__)
+#include <sys/mman.h>
+#if !defined(MAP_ANON) && !defined(MAP_ANONYMOUS)
+#error "Memento requires Darwin anonymous mmap flags"
+#endif
+#endif
 #include "memento.h"
 #include <stdlib.h>
 #include <string.h>
