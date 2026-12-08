@@ -38,6 +38,7 @@ let vm: VM | undefined;
 let active: { pty: PTY; reader: ReadableStreamDefaultReader<Uint8Array>; pump: Promise<void>; writes: Promise<void>; queued: number } | undefined;
 let busy = false;
 let disposed = false;
+let shellPath = "/bin/sh";
 
 async function getBytes(path: string): Promise<Uint8Array> {
     const res = await fetch(asset(path));
@@ -64,8 +65,8 @@ async function launch(name: Demo): Promise<void> {
         terminal.reset();
         terminal.resize(cols, rows);
         const args = name === "shell" ? ["-l"] :
-            ["-c", "/usr/local/bin/charade_" + name + "; exec /bin/sh -l"];
-        const pty = await vm.spawn("/bin/sh", args, {
+            ["-c", '/usr/local/bin/charade_"$1"; exec "$2" -l', "charade", name, shellPath];
+        const pty = await vm.spawn(name === "shell" ? shellPath : "/bin/sh", args, {
             cols, rows, env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
         });
         if (disposed) { await pty.close(); return; }
@@ -138,23 +139,35 @@ async function boot(): Promise<void> {
     const sdk = await import(/* @vite-ignore */ asset("./unkernel/web.mjs")) as SDK;
     const support = await sdk.checkSupport();
     if (!support.ok) throw new Error(support.problems.join("; "));
-    const files: Record<string, Uint8Array> = {};
-    await Promise.all(binaries.map(async name => { files[name] = await getBytes("./guest/" + name); }));
     report("Booting Alpine (one CPU, no network)…");
     vm = await sdk.createKernel({
         distro: asset("./distros/alpine.erofs"),
         worker: false, cpus: 1, memoryMiB: 128,
     });
     vm.onOutput(() => {}); // Drain the system console; UI uses a separate PTY.
-    const mount = await vm.mount("/mnt/charade", files, { readOnly: true });
-    try {
-        const installed = await vm.exec("/bin/sh", ["-c",
-            "set -eu; mkdir -p /usr/local/bin; for p in /mnt/charade/charade_*; do cp \"$p\" /usr/local/bin/; chmod 755 \"/usr/local/bin/${p##*/}\"; done"
-        ], { user: "root" });
-        if (installed.exitCode !== 0) throw new Error("Guest install failed: " + installed.stderr);
-    } finally {
-        await mount.unmount();
+    // A custom Dream image may already contain every demo. Do not fetch
+    // or reinstall them unless at least one is missing.
+    const probe = await vm.exec("/bin/sh", ["-c",
+        binaries.map(name => "test -x /usr/local/bin/" + name).join(" && ")
+    ], { user: "root" });
+    if (probe.exitCode !== 0) {
+        report("Installing Charade demos into the temporary overlay…");
+        const files: Record<string, Uint8Array> = {};
+        await Promise.all(binaries.map(async name => { files[name] = await getBytes("./guest/" + name); }));
+        const mount = await vm.mount("/mnt/charade", files, { readOnly: true });
+        try {
+            const installed = await vm.exec("/bin/sh", ["-c",
+                "set -eu; mkdir -p /usr/local/bin; for p in /mnt/charade/charade_*; do cp \"$p\" /usr/local/bin/; chmod 755 \"/usr/local/bin/${p##*/}\"; done"
+            ], { user: "root" });
+            if (installed.exitCode !== 0) throw new Error("Guest install failed: " + installed.stderr);
+        } finally {
+            await mount.unmount();
+        }
     }
+    const zsh = await vm.exec("/bin/sh", ["-c",
+        "test -x /bin/zsh && grep -q '^user:.*:/bin/zsh$' /etc/passwd"
+    ], { user: "root" });
+    if (zsh.exitCode === 0) shellPath = "/bin/zsh";
     if (disposed) { vm.stop(); return; }
     await launch("lab");
 }
