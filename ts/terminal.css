@@ -24,6 +24,7 @@ summary { cursor:pointer; color:#b9afcb; }
 footer { font-size:12px; }
 @media (pointer:coarse) {
   button { min-height:40px; }
-  #terminal-keys { min-height:44px; }
+  #terminal-keys { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); min-height:0; overflow:visible; }
+  #terminal-keys button { min-width:0; padding:4px 2px; font-size:12px; }
   footer { display:none; }
 }
