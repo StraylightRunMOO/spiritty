@@ -1,10 +1,11 @@
 name: Alpine Dream (experimental image)
 on:
   push:
-    branches: [master, feature/alpine-playground]
+    branches: [master, feature/alpine-playground, feature/offworld-showcase]
     paths:
       - '.github/workflows/alpine-dream.yml'
       - 'tools/dream-rootfs/**'
+      - 'tools/guest/**'
       - 'tools/build_dream_image.sh'
       - 'tools/build_playground.sh'
       - 'tools/playground_smoke.cjs'
