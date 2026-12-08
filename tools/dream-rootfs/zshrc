@@ -19,9 +19,23 @@ zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
 zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
 
-# No subprocesses in the default prompt. Use real terminal SGR colors.
-PROMPT='%F{#ad8cff}charade%f %F{#94d0ff}%~%f %(?..%F{#ff6ad5}[%?]%f )%F{#ff6ad5}❯%f '
-RPROMPT='%F{#8795e8}alpine / arm64%f'
+# Dream powerline: background/foreground transitions are full-cell masks
+# in ESCapade Lite. Do not assume another terminal has those PUA glyphs.
+# No subprocesses, git status scans, or plugin downloads on prompt redraw.
+if [[ ${ESC_DREAM_POWERLINE:-0} == 1 ]]; then
+    _dream_sep=$'\ue0b0'
+    PROMPT="%K{#ad8cff}%F{#262334} charade %f%K{#94d0ff}%F{#ad8cff}${_dream_sep}%f%F{#262334} %2~ %f%k%F{#94d0ff}${_dream_sep}%f %(?..%F{#ff6ad5}[%?]%f )%F{#ff6ad5}❯%f "
+    unset _dream_sep
+else
+    PROMPT='%F{#ad8cff}charade%f %F{#94d0ff}%2~%f %(?..%F{#ff6ad5}[%?]%f )%F{#ff6ad5}>%f '
+fi
+# Optional right prompt; off in the browser to preserve deterministic startup
+# and avoid competing with the command on narrow terminals.
+if [[ ${ESC_DREAM_RPROMPT:-0} == 1 ]]; then
+    RPROMPT='%F{#8795e8}alpine / arm64%f'
+else
+    RPROMPT=''
+fi
 
 alias ll='ls -lah --color=auto'
 alias la='ls -A --color=auto'
