@@ -31,6 +31,13 @@ small { color:#b9afcb; }
 <header><h1>Charade / Dream</h1><small>ESCapade · Alpine Linux · unkernel</small></header>
 <p>Real C11 programs, running in Linux on your device. No remote shell or guest network.</p>
 <nav aria-label="Demo selection">
+<button data-demo="offworld" disabled>OFFWORLD demo</button>
+<button data-demo="shell" disabled>Alpine shell</button>
+<button id="restart">Restart</button>
+</nav>
+<details>
+<summary>Individual Charade specimens</summary>
+<nav aria-label="Component specimens">
 <button data-demo="lab" disabled>Component lab</button>
 <button data-demo="components" disabled>Stock components</button>
 <button data-demo="motion" disabled>Motion</button>
@@ -38,12 +45,11 @@ small { color:#b9afcb; }
 <button data-demo="layout" disabled>Layout</button>
 <button data-demo="editor" disabled>Editor</button>
 <button data-demo="counter" disabled>Counter</button>
-<button data-demo="shell" disabled>Alpine shell</button>
-<button id="restart">Restart</button>
 </nav>
+</details>
 <p id="status" role="status" aria-live="polite">Preparing terminal…</p>
 <div id="stage"><canvas id="escapade" tabindex="0" aria-label="Interactive Linux terminal"></canvas></div>
-<p><small>Lab: Tab switches pages; + / - adjusts progress; Esc or Ctrl-Q exits. Scroll the viewport horizontally on small screens. The ANSI demo does not negotiate CHARADE-X.</small></p>
+<p><small>OFFWORLD: Tab or click the terminal tabs to switch workspaces; Esc or Ctrl-Q returns to the guest shell. Share the current URL to open the same mode. Fictional records, offline only. Scroll horizontally on small screens. The ANSI demo does not negotiate CHARADE-X.</small></p>
 <p><a href="./">ESCapade baseline demo</a> · <a href="https://github.com/StraylightRunMOO/charade/blob/main/COMPONENTS.md">Component documentation</a> · <a href="./notices/">Distribution notices</a></p>
 </main>
 <script type="module" src="./src/playground.ts"></script>
