@@ -30,22 +30,48 @@ const path = require('node:path');
         const trace = () => page.evaluate(() => globalThis.playgroundTrace?.());
         const screen = () => page.evaluate(() => globalThis.playgroundScreen?.());
         const selectDemo = async name => {
-            await page.locator('[data-demo="' + name + '"]').click();
+            const button = page.locator('[data-demo="' + name + '"]');
+            if (!await button.isVisible()) await page.locator('details summary').click();
+            await button.click();
             await ready(name);
         };
         try {
-            await page.goto(new URL('playground.html?qa=1', base).href);
+            await page.goto(new URL('playground.html?qa=1&mode=demo', base).href);
             assert.equal(await page.evaluate(() => crossOriginIsolated), false, 'simulate GitHub Pages');
-            phase = 'boot and lab output';
-            await ready('lab', 120000);
-            await wait(() => /CHARADE|Charade|charade/.test(globalThis.playgroundScreen?.() || ''));
-            await page.screenshot(process.env.ESC_QA_OUT ? {path: path.join(process.env.ESC_QA_OUT, 'lab.png')} : {});
-            console.log('PASS: Alpine boot, lab screen');
+            phase = 'OFFWORLD startup and workspace navigation';
+            await ready('offworld', 120000);
+            const workspace = async (marker, capture) => {
+                await wait(m => (globalThis.playgroundScreen?.() || '').includes(m), marker);
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+                if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, capture + '.png')});
+            };
+            await workspace('OPERATIONS / CASE INDEX', 'offworld-operations');
+            assert.equal(new URL(page.url()).searchParams.get('mode'), 'demo');
+            await page.locator('canvas').focus();
+            await page.keyboard.press('Right');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('Rachael / Tyrell'));
+            await page.keyboard.press('Tab');
+            await workspace('REGISTRY / SUBJECT SEARCH', 'offworld-registry');
+            await page.keyboard.type('Rachael');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('Experimental memory profile'));
+            await page.keyboard.press('Tab');
+            await workspace('CASE NOTES / LOCAL EDITOR', 'offworld-notes');
+            await page.keyboard.type('QA record');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('QA record'));
+            await page.keyboard.press('Tab');
+            await workspace('ARCHIVE / FIXTURE FILES', 'offworld-archive');
+            await page.keyboard.press('Down');
+            await page.keyboard.press('Enter');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('VOIGHT-KAMPFF / INTERVIEW ARCHIVE'));
+            await page.keyboard.press('Tab');
+            await workspace('TELEMETRY / OFFLINE EVENT STREAM', 'offworld-telemetry');
+            await page.keyboard.press('End');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('Awaiting operator input'));
+            console.log('PASS: OFFWORLD tabs, paging, search, editing, archive selection and scroll');
 
             phase = 'shell startup';
-            await page.locator('canvas').focus();
-            await page.keyboard.press('Tab');
             await selectDemo('shell');
+            assert.equal(new URL(page.url()).searchParams.get('mode'), 'shell');
             // OPENED is exec success, not a login shell prompt. Do not type
             // until startup files have run and the real prompt is visible.
             await wait(() => {
@@ -107,12 +133,23 @@ const path = require('node:path');
                 if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'dream-zsh.png')});
             }
 
+            phase = 'direct shell deep link';
+            await page.goto(new URL('playground.html?qa=1&mode=shell', base).href);
+            await ready('shell', 120000);
+            await wait(() => (globalThis.playgroundTrace?.()?.session?.trace || '').includes('\ue0b0'));
+            assert.equal((await trace()).session.name, 'shell');
+            console.log('PASS: direct shell deep link');
+
             phase = 'component switch';
             await selectDemo('components');
             await wait(() => {
                 const s = globalThis.playgroundTrace?.()?.session;
                 return s?.name === 'components' && s.outputBytes > 0;
             });
+            phase = 'legacy component lab';
+            await selectDemo('lab');
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('CHARADE LAB'));
+            if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'lab.png')});
             assert.deepEqual(errors, []);
             if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'playground.png')});
             console.log('PASS: non-isolated browser boot, interactive PTY input, ARM64 shell and demo switching');
