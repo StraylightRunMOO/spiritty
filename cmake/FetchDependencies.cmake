@@ -108,7 +108,11 @@ FetchContent_MakeAvailable(nlohmann_json)
 # their `BUILD_TESTS` option names collide with ours. We Populate them
 # without MakeAvailable, then expose include dirs through interface targets.
 # ---------------------------------------------------------------------------
-foreach(_dep IN ITEMS halyard memento telnetty)
+set(_esc_header_deps halyard memento)
+if(ESC_BUILD_IMGUI_DEMO)
+    list(APPEND _esc_header_deps telnetty)
+endif()
+foreach(_dep IN LISTS _esc_header_deps)
     FetchContent_GetProperties(${_dep})
     if(NOT ${_dep}_POPULATED)
         FetchContent_Populate(${_dep})
@@ -125,10 +129,10 @@ target_include_directories(escapade_memento INTERFACE
     "${memento_SOURCE_DIR}/include"
 )
 
-add_library(escapade_telnetty INTERFACE)
-target_include_directories(escapade_telnetty SYSTEM INTERFACE
-    "${telnetty_SOURCE_DIR}/include"
-)
+if(ESC_BUILD_IMGUI_DEMO)
+    add_library(escapade_telnetty INTERFACE)
+    target_include_directories(escapade_telnetty SYSTEM INTERFACE "${telnetty_SOURCE_DIR}/include")
+endif()
 
 # ---------------------------------------------------------------------------
 # Optional deps — only fetched when their feature is enabled.
@@ -179,7 +183,7 @@ if(NOT utf8proc_POPULATED)
     FetchContent_Populate(utf8proc)
 endif()
 
-if(ESC_BUILD_FONTS)
+if(ESC_BUILD_FONTS AND ESC_FONT_BACKEND STREQUAL "FULL")
     set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
     set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
     set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)

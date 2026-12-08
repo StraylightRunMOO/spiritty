@@ -265,6 +265,8 @@ static size_t esc_terminal_flatten_active(esc_terminal *t) {
     if (cols <= 0 || rows <= 0)
         return 0;
 
+    if ((size_t)rows > SIZE_MAX / (size_t)cols / sizeof(esc_cell))
+        return 0;
     size_t needed = (size_t)cols * (size_t)rows;
     if (needed > t->render_scratch_capacity) {
         esc_cell *p = (esc_cell *)realloc(t->render_scratch, needed * sizeof(esc_cell));
@@ -327,11 +329,14 @@ void esc_terminal_render(esc_terminal *t) {
         return;
     const esc_renderer_vtbl *v = t->renderer->vt;
 
+    /* Prepare before clearing the retained target or consuming damage. */
+    size_t n = v->draw_cells ? esc_terminal_flatten_active(t) : 0;
+    if (v->draw_cells && !n)
+        return;
     if (v->begin_frame)
         v->begin_frame(t->renderer->self);
 
     if (v->draw_cells) {
-        size_t n = esc_terminal_flatten_active(t);
         esc_cell_batch batch = {
             .fonts = t->fonts,
             .cells = t->render_scratch,

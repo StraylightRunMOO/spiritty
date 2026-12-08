@@ -130,8 +130,13 @@ ESC_TEST(font, styles_produce_distinct_glyphs) {
     size_t n;
     const esc_text_instance *out = esc_text_prepare(text, &b, 9, 18, &n);
     ASSERT_EQ_INT(n, 4);
+#ifdef ESC_LITE_REGULAR_ONLY
+    ASSERT_TRUE(out[0].atlas_x == out[1].atlas_x && out[0].atlas_y == out[1].atlas_y);
+    ASSERT_TRUE(out[1].atlas_x == out[2].atlas_x && out[1].atlas_y == out[2].atlas_y);
+#else
     ASSERT_TRUE(out[0].atlas_x != out[1].atlas_x || out[0].atlas_y != out[1].atlas_y);
     ASSERT_TRUE(out[1].atlas_x != out[2].atlas_x || out[1].atlas_y != out[2].atlas_y);
+#endif
     esc_text_destroy(text);
     esc_terminal_destroy(t);
 }
@@ -192,6 +197,7 @@ ESC_TEST(font, atlas_exhaustion_keeps_uv_valid) {
     esc_text_destroy(text);
     esc_terminal_destroy(t);
 }
+#ifndef ESC_FONT_LITE
 static bool add_fixture(esc_font_set *fonts, const char *name) {
     char path[1024];
     snprintf(path, sizeof path, "%s/test/fonts/%s", ESC_SOURCE_DIR, name);
@@ -246,3 +252,5 @@ ESC_TEST(font, rtl_shaping_stays_inside_written_columns) {
     esc_font_set_destroy(fonts);
     esc_terminal_destroy(t);
 }
+
+#endif /* contextual/fallback face tests require FULL */

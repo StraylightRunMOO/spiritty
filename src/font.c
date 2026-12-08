@@ -150,3 +150,4 @@ unsigned esc_font_choose(esc_font_set *f, const esc_cell *cell) {
             return i;
     return 0;
 }
+uint64_t esc_font_set_generation(const esc_font_set *f) { return f ? f->generation : 0; }

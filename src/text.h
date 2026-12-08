@@ -17,4 +17,5 @@ const uint8_t *esc_text_atlas(esc_text *text, int *width, int *height, int *firs
                               int *row_count);
 uint64_t esc_text_shape_count(const esc_text *text);
 uint64_t esc_text_generation(const esc_text *text);
+bool esc_text_exhausted(const esc_text *text);
 #endif

@@ -24,6 +24,7 @@
 #include "internal.h"
 #include "shaders_embed.h"
 #include "text.h"
+#include "renderer_batch.h"
 
 #include <GLES3/gl3.h>
 #include <emscripten/emscripten.h>
@@ -504,7 +505,7 @@ static void webgl_begin_frame(void *self) {
 
 static void webgl_draw_cells(void *self, const esc_cell_batch *batch) {
     esc_renderer_webgl *g = (esc_renderer_webgl *)self;
-    if (!g->in_frame || !batch || batch->cell_count == 0)
+    if (!g->in_frame || !esc_renderer_batch_valid(batch, sizeof(esc_webgl_bg_inst), sizeof(esc_webgl_text_inst)))
         return;
     g->time_seconds = batch->time_seconds;
     if (batch->fonts)

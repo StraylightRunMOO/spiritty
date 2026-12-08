@@ -1,0 +1,4 @@
+workload,cells,median_ns,packet_bytes,checksum
+fallback_copy,19200,230206.50,1536000,25344.0000
+plain_gpu_packets,19200,3537454.56,6758400,62208.0000
+animated_gradient_packets,19200,5348410.41,6758400,99116.6400

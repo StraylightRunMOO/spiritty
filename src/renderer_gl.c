@@ -19,6 +19,7 @@
 #include "internal.h"
 #include "shaders_embed.h"
 #include "text.h"
+#include "renderer_batch.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -799,7 +800,7 @@ static void gl_begin_frame(void *self) {
 
 static void gl_draw_cells(void *self, const esc_cell_batch *batch) {
     esc_renderer_gl *g = (esc_renderer_gl *)self;
-    if (!g->in_frame || !batch || batch->cell_count == 0)
+    if (!g->in_frame || !esc_renderer_batch_valid(batch, sizeof(esc_gl_bg_inst), sizeof(esc_gl_text_inst)))
         return;
     g->time_seconds = batch->time_seconds;
     if (batch->fonts)
