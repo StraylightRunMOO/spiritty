@@ -1,15 +1,15 @@
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { fetchDistro } from "unkernel/node";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [charade, version] = process.argv.slice(2);
-if (!charade || !version) throw new Error("expected Charade checkout and SDK version");
+const [charade, version, sdkPath] = process.argv.slice(2);
+if (!charade || !version || !sdkPath) throw new Error("expected Charade checkout, SDK version and isolated SDK path");
 const ts = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(ts, "..");
-const pkg = resolve(ts, "node_modules/unkernel");
+const pkg = resolve(sdkPath);
 const meta = JSON.parse(await readFile(resolve(pkg, "package.json"), "utf8"));
 if (meta.version !== version) throw new Error("Unexpected SDK version: " + meta.version);
+const { fetchDistro } = await import(pathToFileURL(resolve(pkg, "dist/node.mjs")).href);
 const pub = resolve(ts, "public");
 await mkdir(resolve(pub, "distros"), { recursive: true });
 await mkdir(resolve(pub, "notices"), { recursive: true });
