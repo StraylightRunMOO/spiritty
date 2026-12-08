@@ -133,6 +133,7 @@ static const uint8_t box[128][5] = {
     {2,0,1,0,0}, /* U+257F */
 };
 bool esc_grid_glyph_supported(uint32_t cp) {
+    if (cp >= 0xe0b0u && cp <= 0xe0b3u) return true;
     if ((cp>=0x2580u&&cp<=0x259fu)||(cp>=0x2800u&&cp<=0x28ffu)) return true;
     if(cp<0x2500u||cp>0x257fu)return false;
     return true;
@@ -242,6 +243,21 @@ static bool sample_braille(uint32_t cp,int x,int y,int w,int h) {
     double nx=(double)dx/(double)w,ny=(double)dy/(double)h;
     return nx*nx+ny*ny<=0.4624;
 }
+/* Powerline solid triangles and thin chevrons. Coordinates are cell-local
+ * eighth-pixels; the diagonal reaches the cell corners, not font ascent.
+ * Products fit int32_t for the rasterizer's <=1024px dimensions.
+ * Mirror horizontally for left-pointing separators. */
+static bool sample_powerline(uint32_t cp, int x, int y, int w, int h, int t) {
+    if (cp >= 0xe0b2u) x = w - x;
+    int dy = 2*y - h;
+    if (dy < 0) dy = -dy;
+    const int edge = (h - dy)*w;
+    const int pos = x*h;
+    if ((cp & 1u) == 0u) return pos <= edge;
+    const int distance = pos - edge;
+    const int thickness = t*h;
+    return distance >= -thickness && distance <= 0;
+}
 bool esc_grid_glyph_raster(uint32_t cp,unsigned w,unsigned h,uint8_t *dst,size_t stride,size_t cap) {
     if(!esc_grid_glyph_supported(cp)||!dst||!w||!h||w>1024u||h>1024u||stride<w||
        cap<w||(h>1u&&stride>(cap-w)/(h-1u)))return false;
@@ -251,7 +267,7 @@ bool esc_grid_glyph_raster(uint32_t cp,unsigned w,unsigned h,uint8_t *dst,size_t
         unsigned hits=0;
         for(int sy=1;sy<8;sy+=2)for(int sx=1;sx<8;sx+=2){
             int px=(int)x*8+sx,py=(int)y*8+sy;
-            bool on=cp>=0x2800u?sample_braille(cp,px,py,W,H):cp>=0x2580u?sample_block(cp,px,py,W,H):(cp>=0x256du&&cp<=0x2573u)?sample_curve(cp,px,py,W,H,t):sample_box(box[cp-0x2500u],px,py,W,H,t);
+            bool on=cp>=0xe0b0u?sample_powerline(cp,px,py,W,H,t):cp>=0x2800u?sample_braille(cp,px,py,W,H):cp>=0x2580u?sample_block(cp,px,py,W,H):(cp>=0x256du&&cp<=0x2573u)?sample_curve(cp,px,py,W,H,t):sample_box(box[cp-0x2500u],px,py,W,H,t);
             hits+=(unsigned)on;
         }
         dst[y*stride+x]=(uint8_t)((hits*255u+8u)/16u);
