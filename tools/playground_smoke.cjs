@@ -1,30 +1,118 @@
 const { chromium } = require('../ts/node_modules/playwright');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
 (async () => {
     const browser = await chromium.launch({headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']});
     try {
         const page = await browser.newPage({viewport: {width: 1280, height: 900}});
         const errors = [];
+        const consoleMessages = [];
         page.on('pageerror', e => errors.push(String(e)));
+        page.on('console', m => {
+            consoleMessages.push(m.type() + ': ' + m.text());
+            if (consoleMessages.length > 100) consoleMessages.shift();
+        });
+        page.on('requestfailed', r => consoleMessages.push('request failed: ' + r.url() + ': ' + r.failure()?.errorText));
         const base = process.env.ESC_QA_URL || 'http://127.0.0.1:4173/';
-        await page.goto(new URL('playground.html?qa=1', base).href);
-        assert.equal(await page.evaluate(() => crossOriginIsolated), false, 'simulate GitHub Pages');
-        await page.waitForFunction(() => document.querySelector('#status')?.textContent?.startsWith('Ready · lab') ||
-            document.querySelector('#status')?.getAttribute('data-error') === 'true', undefined, {timeout: 120000}).catch(async e => {
-                throw new Error(await page.locator('#status').textContent() + ': ' + e);
+        let phase = 'navigation';
+        const wait = (predicate, arg, timeout = 30000) =>
+            page.waitForFunction(predicate, arg, {timeout, polling: 100});
+        const ready = async (name, timeout = 30000) => {
+            await wait(n => {
+                const s = document.querySelector('#status');
+                return s?.textContent?.startsWith('Ready · ' + n + ' ·') ||
+                    s?.getAttribute('data-error') === 'true';
+            }, name, timeout);
+            assert.match(await page.locator('#status').textContent(), new RegExp('^Ready · ' + name + ' ·'));
+        };
+        const trace = () => page.evaluate(() => globalThis.playgroundTrace?.());
+        const screen = () => page.evaluate(() => globalThis.playgroundScreen?.());
+        const selectDemo = async name => {
+            await page.locator('[data-demo="' + name + '"]').click();
+            await ready(name);
+        };
+        try {
+            await page.goto(new URL('playground.html?qa=1', base).href);
+            assert.equal(await page.evaluate(() => crossOriginIsolated), false, 'simulate GitHub Pages');
+            phase = 'boot and lab output';
+            await ready('lab', 120000);
+            await wait(() => /CHARADE|Charade|charade/.test(globalThis.playgroundScreen?.() || ''));
+            await page.screenshot(process.env.ESC_QA_OUT ? {path: path.join(process.env.ESC_QA_OUT, 'lab.png')} : {});
+            console.log('PASS: Alpine boot, lab screen');
+
+            phase = 'shell startup';
+            await page.locator('canvas').focus();
+            await page.keyboard.press('Tab');
+            await selectDemo('shell');
+            // OPENED is exec success, not a login shell prompt. Do not type
+            // until startup files have run and the real prompt is visible.
+            await wait(() => {
+                const q = globalThis.playgroundTrace?.();
+                const plain = q?.session?.trace?.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') || '';
+                return q?.session?.name === 'shell' &&
+                    (/[⇒❯#$]\s*$/.test(plain) || !!q.session.error || !!q.session.ended);
             });
-        assert.match(await page.locator('#status').textContent(), /^Ready · lab/);
-        await page.waitForFunction(() => /CHARADE|Charade|charade/.test(globalThis.playgroundScreen?.() || ''));
-        await page.keyboard.press('Tab');
-        await page.locator('[data-demo="shell"]').click();
-        await page.waitForFunction(() => document.querySelector('#status')?.textContent?.startsWith('Ready · shell'));
-        await page.keyboard.type('uname -m');
-        await page.keyboard.press('Enter');
-        await page.waitForFunction(() => (globalThis.playgroundScreen?.() || '').includes('aarch64'));
-        await page.locator('[data-demo="components"]').click();
-        await page.waitForFunction(() => document.querySelector('#status')?.textContent?.startsWith('Ready · components'));
-        assert.deepEqual(errors, []);
-        if (process.env.ESC_QA_OUT) await page.screenshot({path: process.env.ESC_QA_OUT + '/playground.png'});
-        console.log('PASS: non-isolated browser boot, interactive PTY input, ARM64 shell and demo switching');
+            const startup = await trace();
+            assert.equal(startup.session.error, null, 'shell startup error');
+            assert.equal(startup.session.ended, null, 'shell ended before command');
+            await page.locator('canvas').focus();
+            assert.equal(await page.evaluate(() => document.activeElement?.id), 'escapade', 'keyboard target');
+            console.log('PASS: shell prompt and focus');
+
+            phase = 'DOM keyboard to PTY';
+            const before = await trace();
+            const command = 'uname -m';
+            await page.keyboard.type(command, {delay: 15});
+            await page.keyboard.press('Enter');
+            await wait(n => {
+                const s = globalThis.playgroundTrace?.()?.session;
+                return s && (s.sentBytes >= n || !!s.error || !!s.ended);
+            }, before.session.sentBytes + command.length + 1);
+            const sent = await trace();
+            assert.equal(sent.session.error, null, 'PTY write error');
+            assert.ok(sent.session.inputBytes >= before.session.inputBytes + command.length + 1, 'DOM input bytes');
+            assert.ok(sent.session.sentBytes >= before.session.sentBytes + command.length + 1, 'PTY accepted input bytes');
+            console.log('PASS: keyboard bytes accepted by PTY');
+
+            phase = 'guest command output';
+            await wait(() => {
+                const s = globalThis.playgroundTrace?.()?.session;
+                return s && (/(?:^|[\r\n])aarch64(?:[\r\n]|$)/.test(s.trace) || !!s.error || !!s.ended);
+            });
+            const result = await trace();
+            assert.match(result.session.trace, /(?:^|[\r\n])aarch64(?:[\r\n]|$)/, 'guest uname output');
+            console.log('PASS: raw AArch64 guest response');
+
+            phase = 'terminal logical screen';
+            await wait(() => (globalThis.playgroundScreen?.() || '').includes('aarch64'));
+            console.log('PASS: ESCapade rendered guest response');
+
+            phase = 'component switch';
+            await selectDemo('components');
+            await wait(() => {
+                const s = globalThis.playgroundTrace?.()?.session;
+                return s?.name === 'components' && s.outputBytes > 0;
+            });
+            assert.deepEqual(errors, []);
+            if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'playground.png')});
+            console.log('PASS: non-isolated browser boot, interactive PTY input, ARM64 shell and demo switching');
+        } catch (e) {
+            const diagnostic = {
+                phase,
+                trace: await trace().catch(String),
+                screen: await screen().catch(String),
+                errors,
+                console: consoleMessages,
+            };
+            console.error('Playground failure diagnostics:', JSON.stringify(diagnostic, null, 2));
+            if (process.env.ESC_QA_OUT) {
+                await fs.mkdir(process.env.ESC_QA_OUT, {recursive: true});
+                await fs.writeFile(path.join(process.env.ESC_QA_OUT, 'failure.json'), JSON.stringify(diagnostic, null, 2));
+                await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'failure.png')}).catch(() => {});
+            }
+            throw e;
+        }
     } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });
