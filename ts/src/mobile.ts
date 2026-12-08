@@ -28,7 +28,7 @@ const special: Record<string,string> = {
  * Input events own committed text; keydown owns control/navigation keys.
  * The one-character sentinel allows backspace even with an empty command.
  */
-export function attachMobileInput(term: ESCapade): void {
+export function attachMobileInput(term: ESCapade, tapToType: () => boolean = () => true): void {
     const canvas = term.element;
     const field = document.querySelector<HTMLTextAreaElement>("#terminal-input")!;
     const toolbar = document.querySelector<HTMLElement>("#terminal-keys")!;
@@ -68,7 +68,7 @@ export function attachMobileInput(term: ESCapade): void {
         else focus();
     };
     const onCanvasClick = () => {
-        if (matchMedia("(pointer: coarse)").matches) focus();
+        if (matchMedia("(pointer: coarse)").matches && tapToType()) focus();
     };
     const onKey = (e: KeyboardEvent) => {
         if (composing || e.isComposing || e.key === "Process") return;
