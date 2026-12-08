@@ -29,6 +29,12 @@ jobs:
           version: '5.0.7'
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - run: npm ci --prefix ts
+      - name: Test complete-image loader against malformed range responses
+        run: |
+          mkdir -p /tmp/esc-distro-test
+          ts/node_modules/.bin/tsc --strict --target ES2022 --module ES2022 --lib ES2022,DOM --outDir /tmp/esc-distro-test ts/src/distro.ts
+          mv /tmp/esc-distro-test/distro.js /tmp/esc-distro-test/distro.mjs
+          node tools/distro_smoke.mjs /tmp/esc-distro-test/distro.mjs
       - run: bash tools/build_playground.sh vendor/charade
       - name: Strict native showcase model/paint test (GCC and Clang)
         run: |
@@ -49,12 +55,9 @@ jobs:
             sleep 1
           done
           mkdir -p /tmp/playground-qa
-          curl --fail --silent --show-error -D /tmp/playground-qa/range-headers.txt \
-            -H 'Range: bytes=0-1023' -o /tmp/playground-qa/range.bin \
-            http://127.0.0.1:4173/spiritty/distros/alpine.erofs
-          grep -Ei '^HTTP/[^ ]+ 206' /tmp/playground-qa/range-headers.txt
-          test "$(wc -c < /tmp/playground-qa/range.bin)" = 1024
-          rm /tmp/playground-qa/range.bin
+          curl --fail --silent --show-error -o /tmp/playground-qa/alpine.check http://127.0.0.1:4173/spiritty/distros/alpine.erofs
+          cmp /tmp/playground-qa/alpine.check ts/dist/distros/alpine.erofs
+          rm /tmp/playground-qa/alpine.check
           ESC_QA_URL=http://127.0.0.1:4173/spiritty/ ESC_QA_OUT=/tmp/playground-qa node tools/playground_smoke.cjs
       - uses: actions/upload-artifact@v4
         if: always()
