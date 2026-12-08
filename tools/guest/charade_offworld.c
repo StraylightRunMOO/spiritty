@@ -99,7 +99,7 @@ static const charade_key_binding bindings[]={
     {.codes={CHARADE_KEY_TAB},.code_count=1,.enabled=true,.help_key=S("Tab"),.help_description=S("next workspace")},
     {.codes={CHARADE_KEY_UP,CHARADE_KEY_DOWN},.code_count=2,.enabled=true,.help_key=S("Up/Down"),.help_description=S("navigate")},
     {.codes={CHARADE_KEY_ENTER},.code_count=1,.enabled=true,.help_key=S("Enter"),.help_description=S("open")},
-    {.codes={CHARADE_KEY_RUNE},.code_count=1,.runes={'q'},.rune_count=1,.mods=CHARADE_MOD_CTRL,.enabled=true,.help_key=S("Ctrl-Q"),.help_description=S("shell")}
+    {.runes={'q'},.rune_count=1,.mods=CHARADE_MOD_CTRL,.enabled=true,.help_key=S("Ctrl-Q"),.help_description=S("shell")}
 };
 
 typedef struct model {
@@ -233,7 +233,6 @@ static charade_status update(void *ptr,const charade_msg *msg,charade_cmd_queue 
         TRY(charade_paginator_update(&m->pages,msg));
         if(old!=m->pages.page)TRY(show_page(m));
         if(charade_key_is(msg,CHARADE_KEY_ENTER,0,0)){
-            m->registry.selected=(size_t)m->table.rows[m->table.selected].id-1u;
             TRY(charade_textinput_clear(&m->search));
             TRY(charade_list_set_filter(&m->registry,"",0));
             m->registry.selected=(size_t)m->table.rows[m->table.selected].id-1u;
@@ -250,9 +249,13 @@ static charade_status update(void *ptr,const charade_msg *msg,charade_cmd_queue 
             return charade_list_update(&m->registry,msg);
         }
         if(msg->type==CHARADE_MSG_KEY || msg->type==CHARADE_MSG_PASTE){
+            char old_query[sizeof query];
+            memcpy(old_query,m->search.buffer,m->search.len+1u);
             charade_status st=charade_textinput_update(&m->search,msg);
             if(st!=CHARADE_OK){m->notice=charade_status_string(st);return CHARADE_OK;}
-            return charade_list_set_filter(&m->registry,m->search.buffer,m->search.len);
+            if(strcmp(old_query,m->search.buffer)!=0)
+                return charade_list_set_filter(&m->registry,m->search.buffer,m->search.len);
+            return CHARADE_OK;
         }
         return CHARADE_OK;
     case 2:
