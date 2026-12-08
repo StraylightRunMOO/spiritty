@@ -1,9 +1,24 @@
 import { ESCapade } from "./escapade.js";
 import { attachInput } from "./input.js";
 
-type SDK = typeof import("unkernel/web");
-type VM = Awaited<ReturnType<SDK["createKernel"]>>;
-type PTY = Awaited<ReturnType<VM["spawn"]>>;
+// Narrow adapter to the pinned, separately shipped unkernel SDK. The ordinary
+// ESCapade build stays independent of the optional Linux demo dependency.
+interface PTY {
+    output: ReadableStream<Uint8Array>;
+    write(bytes: Uint8Array): Promise<void>;
+    close(): void | Promise<void>;
+}
+interface VM {
+    onOutput(callback: (bytes: Uint8Array) => void): unknown;
+    mount(path: string, files: Record<string, Uint8Array>, options: {readOnly: boolean}): Promise<{unmount(): Promise<void>}>;
+    exec(file: string, args: string[], options: {user: string}): Promise<{exitCode: number | null; stderr: string}>;
+    spawn(file: string, args: string[], options: {cols: number; rows: number; env: Record<string, string>}): Promise<PTY>;
+    stop(): void;
+}
+interface SDK {
+    checkSupport(): Promise<{ok: boolean; problems: string[]}>;
+    createKernel(options: {distro: string; worker: boolean; cpus: number; memoryMiB: number}): Promise<VM>;
+}
 
 const cols = 100, rows = 40;
 const demos = ["lab", "components", "motion", "dashboard", "layout", "editor", "counter", "shell"] as const;
@@ -107,7 +122,7 @@ async function boot(): Promise<void> {
     terminal.start();
 
     report("Checking Linux WebAssembly support…");
-    const sdk: SDK = await import(/* @vite-ignore */ asset("./unkernel/web.mjs"));
+    const sdk = await import(/* @vite-ignore */ asset("./unkernel/web.mjs")) as SDK;
     const support = await sdk.checkSupport();
     if (!support.ok) throw new Error(support.problems.join("; "));
     const files: Record<string, Uint8Array> = {};
@@ -127,7 +142,7 @@ async function boot(): Promise<void> {
     } finally {
         await mount.unmount();
     }
-    if (disposed) return;
+    if (disposed) { vm.stop(); return; }
     await launch("lab");
 }
 
