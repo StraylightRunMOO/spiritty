@@ -55,6 +55,7 @@ const path = require('node:path');
                     (/[⇒❯#$]\s*$/.test(plain) || !!q.session.error || !!q.session.ended);
             });
             const startup = await trace();
+            assert.equal(startup.shellPath, process.env.ESC_QA_SHELL || '/bin/sh', 'expected shell profile');
             assert.equal(startup.session.error, null, 'shell startup error');
             assert.equal(startup.session.ended, null, 'shell ended before command');
             await page.locator('canvas').focus();
@@ -96,6 +97,15 @@ const path = require('node:path');
             phase = 'terminal logical screen';
             await wait(() => (globalThis.playgroundScreen?.() || '').includes('aarch64'));
             console.log('PASS: ESCapade rendered guest response');
+
+            if (process.env.ESC_QA_SHELL === '/bin/zsh') {
+                phase = 'Zsh and plugin activation';
+                await page.keyboard.type('if (( $+functions[_zsh_autosuggest_start] && $+functions[_zsh_highlight] )); then printf "\\nDREAM_ZSH_OK:%s\\n" "$ZSH_VERSION"; fi', {delay: 5});
+                await page.keyboard.press('Enter');
+                await wait(() => /(?:^|[\r\n])DREAM_ZSH_OK:[0-9.]+(?:[\r\n]|$)/.test(globalThis.playgroundTrace?.()?.session?.trace || ''));
+                console.log('PASS: Zsh and both interactive plugins');
+                if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'dream-zsh.png')});
+            }
 
             phase = 'component switch';
             await selectDemo('components');
