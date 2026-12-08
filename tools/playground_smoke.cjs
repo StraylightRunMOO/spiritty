@@ -59,7 +59,15 @@ const path = require('node:path');
             assert.equal(startup.session.ended, null, 'shell ended before command');
             await page.locator('canvas').focus();
             assert.equal(await page.evaluate(() => document.activeElement?.id), 'escapade', 'keyboard target');
-            console.log('PASS: shell prompt and focus');
+            assert.ok(startup.session.trace.includes('charade'), 'Dream prompt label');
+            assert.ok(startup.session.trace.includes('\ue0b0'), 'Powerline separator');
+            assert.match(startup.session.trace, /\x1b\[[0-9;]*(?:38|48);2;/, 'truecolor prompt');
+            await wait(() => {
+                const s = globalThis.playgroundScreen?.() || '';
+                return s.includes('charade') && s.includes('\ue0b0');
+            });
+            if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'dream-shell.png')});
+            console.log('PASS: shell prompt, Powerline, truecolor and focus');
 
             phase = 'DOM keyboard to PTY';
             const before = await trace();
