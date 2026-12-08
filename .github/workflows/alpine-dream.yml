@@ -10,6 +10,8 @@ on:
       - 'tools/build_playground.sh'
       - 'tools/playground_smoke.cjs'
       - 'ts/src/playground.ts'
+      - 'ts/src/distro.ts'
+      - 'tools/distro_smoke.mjs'
       - 'src/grid_glyph.c'
   workflow_dispatch:
 permissions:
@@ -47,6 +49,12 @@ jobs:
           version: '0.16.0'
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - run: npm ci --prefix ts
+      - name: Test complete-image loader against malformed range responses
+        run: |
+          mkdir -p /tmp/esc-distro-test
+          ts/node_modules/.bin/tsc --strict --target ES2022 --module ES2022 --lib ES2022,DOM --outDir /tmp/esc-distro-test ts/src/distro.ts
+          mv /tmp/esc-distro-test/distro.js /tmp/esc-distro-test/distro.mjs
+          node tools/distro_smoke.mjs /tmp/esc-distro-test/distro.mjs
       - run: bash tools/build_playground.sh vendor/charade
       - name: Resolve experimental signed APK bundle (not a release lock)
         run: |
