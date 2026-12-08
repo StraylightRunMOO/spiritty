@@ -4,7 +4,11 @@ A C11 terminal emulator core with OpenGL 3.3 and WebGL2 renderers, a C++17 RAII 
 
 ESCapade handles the terminal state machine, Unicode cells, history, selection, input and presentation. Your application owns the transport, window and event loop. There is a GLFW/Dear ImGui TELNET demo for those of us who still have a perfectly good excuse to connect to a MUD. If you wanted a shell, an SSH client or a TCP stack, those are different projects.
 
-This branch builds on 1.0.0-rc3. The ordinary terminal renderer is usable; the CHARADE-X frame source, retained GPU packets, reference shaders and a context-owned GL/GLES presenter are available as an optional extension. Wiring the latter into the production renderers' frame lifecycle is still in progress. We prefer to make that distinction before you discover it yourself.
+ESCapade builds on 1.0.0-rc3. The ordinary terminal renderer is usable; the CHARADE-X frame source, retained GPU packets, reference shaders and a context-owned GL/GLES presenter are available as an optional extension. Wiring the latter into the production renderers' frame lifecycle is still in progress. We prefer to make that distinction before you discover it yourself.
+
+## Browser playground
+
+The [Alpine playground](docs/ALPINE-PLAYGROUND.md) boots real Linux in the browser with unkernel, runs the Charade C11 demos, and offers a Dream-themed shell in the original ObelMono font. The stock and experimental Zsh images have passed browser CI; public hosting is a separate release gate.
 
 ## Quickstart
 
@@ -81,7 +85,7 @@ cmake --build build-headless -j
 
 ### Fonts: how much machinery do you need?
 
-The full backend uses FreeType and HarfBuzz. It shapes script runs inside the terminal grid and allows explicit ordered fallback faces. Lite uses stb_truetype for trusted embedded fonts and direct glyph mapping. Both share the conventional text cache; the Lite renderer also generates box drawing, blocks and Braille procedurally (all 416 codepoints). That is a lot of perfectly ordinary rectangles and dots not to put in a font.
+The full backend uses FreeType and HarfBuzz. It shapes script runs inside the terminal grid and allows explicit ordered fallback faces. Lite uses stb_truetype for trusted embedded fonts and direct glyph mapping. Both share the conventional text cache; the Lite renderer also generates box drawing, blocks, Braille and four Powerline separators procedurally (420 codepoints). That is a lot of perfectly ordinary rectangles and dots not to put in a font.
 
 ```sh
 cmake -S . -B build-lite -DESC_FONT_BACKEND=LITE -DESC_BUILD_TESTS=ON
