@@ -48,7 +48,7 @@ int main(int argc,char **argv){
             if(y==3&&x==3)c=(charade_cell8){0,5,0,CHARADE_CELL8_CONT};
             charade_x_cell_write(p+7+8*x,c);}
         record(&e,CHARADE_X_RUN,p,7+8*W);}
-    charade_x_u32(p,1);record(&e,CHARADE_X_COMMIT,p,4);
+    charade_x_u32(p,1);record(&e,CHARADE_X_COMMIT,p,4);dump(argv[1],"wire1.bin",wire,e.out.len);
     esc_chx *s=NULL;OK(esc_chx_offer(&cfg,hello));OK(esc_chx_create(&cfg,hello,ESC_CHX_MODE_BINARY,&s));size_t used;
     OK(esc_chx_feed(s,wire,e.out.len,&used));CHECK(used==e.out.len);
     esc_chx_gpu_config gc={CW,CH,{240,240,240},{12,18,26},3,3,atlas,NULL};
@@ -75,7 +75,7 @@ int main(int argc,char **argv){
     OK(charade_x_encoder_init(&e,l,CHARADE_X_MODE_BINARY,wire,sizeof wire));charade_x_u32(p,1);charade_x_u32(p+4,2);charade_x_u16(p+8,W);charade_x_u16(p+10,H);record(&e,CHARADE_X_BEGIN,p,12);
     styles[6].fg_paint=0;charade_x_u16(p,8);charade_x_style_write(p+2,&styles[6]);record(&e,CHARADE_X_STYLE,p,2+CHARADE_X_STYLE_BYTES);
     charade_x_u16(p,6);charade_x_u16(p+2,2);charade_x_u16(p+4,1);p[6]=0;charade_x_cell_write(p+7,(charade_cell8){'G',8,1,0});record(&e,CHARADE_X_RUN,p,15);
-    charade_x_u32(p,2);record(&e,CHARADE_X_COMMIT,p,4);OK(esc_chx_feed(s,wire,e.out.len,&used));calls=atlas_calls;
+    charade_x_u32(p,2);record(&e,CHARADE_X_COMMIT,p,4);dump(argv[1],"wire2.bin",wire,e.out.len);OK(esc_chx_feed(s,wire,e.out.len,&used));calls=atlas_calls;
     OK(esc_chx_retained_prepare(plan,&gc,1,&rb));CHECK(!rb.full&&rb.range_count==1&&rb.ranges[0].first==30&&rb.ranges[0].count==1&&rb.style_first==8&&rb.style_count==9&&atlas_calls==calls);
     dump(argv[1],"delta_instance.bin",rb.instances+30,sizeof *rb.instances);dump(argv[1],"delta_style.bin",rb.styles+8,sizeof *rb.styles);
     OK(esc_chx_render(s,&pc,393,false,true,pixels,PW*4u,sizeof pixels,&d));dump(argv[1],"cpu_delta.rgba",pixels,sizeof pixels);
@@ -84,7 +84,16 @@ int main(int argc,char **argv){
     /* A supported commit followed by unsupported glow must not publish GPU packets. */
     OK(charade_x_encoder_init(&e,l,CHARADE_X_MODE_BINARY,wire,sizeof wire));charade_x_u32(p,1);charade_x_u32(p+4,3);charade_x_u16(p+8,W);charade_x_u16(p+10,H);record(&e,CHARADE_X_BEGIN,p,12);
     charade_x_u16(p,0);charade_x_u16(p+2,0);charade_x_u16(p+4,1);p[6]=0;charade_x_cell_write(p+7,(charade_cell8){'G',7,1,0});record(&e,CHARADE_X_RUN,p,15);
-    charade_x_u32(p,3);record(&e,CHARADE_X_COMMIT,p,4);OK(esc_chx_feed(s,wire,e.out.len,&used));CHECK(esc_chx_gpu_build(s,&gc,0,false,bg,N,ink,N,&b)==ESC_CHX_UNSUPPORTED);
+    charade_x_u32(p,3);record(&e,CHARADE_X_COMMIT,p,4);dump(argv[1],"wire3.bin",wire,e.out.len);OK(esc_chx_feed(s,wire,e.out.len,&used));CHECK(esc_chx_gpu_build(s,&gc,0,false,bg,N,ink,N,&b)==ESC_CHX_UNSUPPORTED);
     CHECK(esc_chx_retained_prepare(plan,&gc,2,&rb)==ESC_CHX_UNSUPPORTED);esc_chx_retained_destroy(plan);
+    /* Alternative sequence for the C presenter: append a style without
+     * texture growth, and cache a new procedural Braille owner. */
+    OK(charade_x_encoder_init(&e,l,CHARADE_X_MODE_BINARY,wire,sizeof wire));charade_x_u32(p,1);charade_x_u32(p+4,3);charade_x_u16(p+8,W);charade_x_u16(p+10,H);record(&e,CHARADE_X_BEGIN,p,12);
+    styles[6].base.fg=charade_color_rgb(32,240,180);charade_x_u16(p,9);charade_x_style_write(p+2,&styles[6]);record(&e,CHARADE_X_STYLE,p,2+CHARADE_X_STYLE_BYTES);
+    charade_x_u16(p,0);charade_x_u16(p+2,0);charade_x_u16(p+4,1);p[6]=0;charade_x_cell_write(p+7,(charade_cell8){0x28ff,9,1,0});record(&e,CHARADE_X_RUN,p,15);
+    charade_x_u32(p,3);record(&e,CHARADE_X_COMMIT,p,4);dump(argv[1],"wire5.bin",wire,e.out.len);
+    OK(charade_x_encoder_init(&e,l,CHARADE_X_MODE_BINARY,wire,sizeof wire));charade_x_u32(p,1);charade_x_u32(p+4,4);charade_x_u16(p+8,W);charade_x_u16(p+10,H);record(&e,CHARADE_X_BEGIN,p,12);
+    charade_x_u16(p,0);charade_x_u16(p+2,0);charade_x_u16(p+4,1);p[6]=0;charade_x_cell_write(p+7,(charade_cell8){'G',7,1,0});record(&e,CHARADE_X_RUN,p,15);
+    charade_x_u32(p,4);record(&e,CHARADE_X_COMMIT,p,4);dump(argv[1],"wire4.bin",wire,e.out.len);
     esc_chx_destroy(s);puts("GPU packet fixture: three phases, wide glyph, six ink instances, unsupported effect fallback passed");return 0;
 }
