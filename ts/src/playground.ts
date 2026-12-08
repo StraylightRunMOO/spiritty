@@ -190,7 +190,7 @@ async function boot(): Promise<void> {
     });
     layout(initialDemo());
     attachInput(terminal);
-    attachMobileInput(terminal);
+    attachMobileInput(terminal, () => active?.name === "shell");
     const observer = new ResizeObserver(resizeSession);
     observer.observe(stage);
     terminal.onDestroy(() => { observer.disconnect(); stopViewport(); });
@@ -246,7 +246,11 @@ async function boot(): Promise<void> {
     report("Checking Linux WebAssembly support…");
     const sdk = await import(/* @vite-ignore */ asset("./unkernel/web.mjs")) as SDK;
     const support = await sdk.checkSupport();
-    if (!support.ok) throw new Error(support.problems.join("; "));
+    if (!support.ok) {
+        report("Linux unavailable: " + support.problems.join("; ") +
+            ". Safari 27+ or another JSPI-capable browser required. The standalone WASM demo still works.", true);
+        return;
+    }
     report("Loading Alpine filesystem…");
     const distro = await loadPlaygroundDisk(asset("./distros/alpine.erofs"));
     if (disposed) return;
