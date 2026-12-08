@@ -4,7 +4,7 @@ A C11 terminal emulator core with OpenGL 3.3 and WebGL2 renderers, a C++17 RAII 
 
 ESCapade handles the terminal state machine, Unicode cells, history, selection, input and presentation. Your application owns the transport, window and event loop. There is a GLFW/Dear ImGui TELNET demo for those of us who still have a perfectly good excuse to connect to a MUD. If you wanted a shell, an SSH client or a TCP stack, those are different projects.
 
-This branch builds on 1.0.0-rc3. The ordinary terminal renderer is usable; the CHARADE-X frame source, retained GPU packets and reference shaders are available as an optional extension. Wiring the latter into the production renderers is still in progress. We prefer to make that distinction before you discover it yourself.
+This branch builds on 1.0.0-rc3. The ordinary terminal renderer is usable; the CHARADE-X frame source, retained GPU packets, reference shaders and a context-owned GL/GLES presenter are available as an optional extension. Wiring the latter into the production renderers' frame lifecycle is still in progress. We prefer to make that distinction before you discover it yourself.
 
 ## Quickstart
 
@@ -208,9 +208,9 @@ cmake --build build-chx -j
 ctest --test-dir build-chx --output-on-failure
 ```
 
-The extension also builds standalone from `extensions/charade_x`. With RC1 headers it enables the sparse receiver where scratch allocation permits. Older P5 headers use the original full-grid path. The production GL/WebGL presentation path is the next integration milestone; the reference shaders have already been exercised against the software oracle under Mesa EGL. Effects not implemented by the GPU packet builder require a whole-frame software fallback.
+The extension also builds standalone from `extensions/charade_x`. With RC1 headers it enables the sparse receiver where scratch allocation permits. Older P5 headers use the original full-grid path. The C presenter now submits the retained buffers and atlas through real GL/GLES calls and has been exercised against the software oracle under Mesa EGL, including the actual embedded-font provider. Integration into the production GL/WebGL frame lifecycle remains the next milestone. Effects not implemented by the GPU packet builder require a whole-frame software fallback.
 
-See [integration notes](docs/CHARADE-X-integration.md), [retained resources](docs/CHARADE-X-E2.md), and the [extension README](extensions/charade_x/README.md). Protocol negotiation and authentication belong to the host. A string arriving over TELNET is not permission to switch protocols.
+See [integration notes](docs/CHARADE-X-integration.md), [retained resources](docs/CHARADE-X-E2.md), [GL submission](docs/CHARADE-X-E4.md), and the [extension README](extensions/charade_x/README.md). Protocol negotiation and authentication belong to the host. A string arriving over TELNET is not permission to switch protocols.
 
 ## Operational rules
 
@@ -226,7 +226,7 @@ See [integration notes](docs/CHARADE-X-integration.md), [retained resources](doc
 
 ## Validation and performance
 
-The [release validation](docs/release/validation.md) and [merge validation](docs/release/merge-validation.md) record the baseline's commands, platforms and measurements. The feature work adds bridge fragmentation/truncation tests, retained-buffer differential tests, real-font coverage tests and optional Mesa/EGL pixel comparisons. See the extension documentation for reproduction commands. The local RC1-header Lite+KB root run passed 13 registered suites, including 180 terminal behavior checks; this does not establish remote CI, native production GL, Emscripten or physical-GPU performance.
+The [release validation](docs/release/validation.md) and [merge validation](docs/release/merge-validation.md) record the baseline's commands, platforms and measurements. The feature work adds bridge fragmentation/truncation tests, retained-buffer differential tests, real-font coverage tests and optional Mesa/EGL pixel comparisons. See the extension documentation for reproduction commands. The local RC1-header Lite+KB root run passed 16 registered suites, including the 180 terminal behavior checks and real-font C presenter tests. Desktop GL matched the scalar oracle at RGBA8 precision and GLES differed by at most one channel LSB. This does not establish remote CI, native production GL, Emscripten or physical-GPU performance.
 
 Use `build/test/escapade_perf_smoke` for the conventional core benchmark and `ESC_PROFILE=ON` for gprof instrumentation. Packet-building timings are not frame latency. Software-renderer timings are not GPU timings. We have enough numbers without inventing new ones.
 
