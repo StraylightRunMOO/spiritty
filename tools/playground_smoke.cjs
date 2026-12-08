@@ -165,6 +165,47 @@ const path = require('node:path');
             assert.deepEqual(errors, []);
             if (process.env.ESC_QA_OUT) await page.screenshot({path: path.join(process.env.ESC_QA_OUT, 'playground.png')});
             console.log('PASS: non-isolated browser boot, interactive PTY input, ARM64 shell and demo switching');
+            phase = 'mobile shell and software-keyboard input bridge';
+            const mobile = await browser.newContext({
+                viewport: {width:390,height:844}, deviceScaleFactor:3, isMobile:true, hasTouch:true
+            });
+            try {
+                const p = await mobile.newPage();
+                p.on('pageerror', e => errors.push(String(e)));
+                await p.goto(new URL('playground.html?qa=1&mode=shell',base).href);
+                await p.waitForFunction(() => {
+                    const q=globalThis.playgroundTrace?.();
+                    return q?.session?.name==='shell' && q.session.trace.includes('\ue0b0');
+                },null,{timeout:120000});
+                const initial=await p.evaluate(() => globalThis.playgroundTrace().grid);
+                const rect=await p.locator('canvas').boundingBox();
+                assert.ok(rect.width<=390 && rect.height>500, 'portrait shell fills stage');
+                assert.ok(initial.cols<100 && initial.cols>=20, 'portrait shell reflows');
+                await p.locator('#keyboard').tap();
+                assert.equal(await p.evaluate(() => document.activeElement.id),'terminal-input');
+                await p.keyboard.insertText("printf 'MOBILE_OK\\n'X");
+                await p.keyboard.press('Backspace');
+                await p.locator('[data-key="Enter"]').tap();
+                await p.waitForFunction(() => /(?:^|[\r\n])MOBILE_OK(?:[\r\n]|$)/.test(globalThis.playgroundTrace().session.trace));
+                assert.equal(await p.evaluate(() => document.activeElement.id),'terminal-input');
+                // Emulate the reduced visual area when a phone keyboard appears.
+                await p.setViewportSize({width:390,height:500});
+                await p.waitForFunction(r => globalThis.playgroundTrace().grid.rows<r,initial.rows);
+                const grid=await p.evaluate(() => globalThis.playgroundTrace().grid);
+                await p.keyboard.insertText('stty size');
+                await p.locator('[data-key="Enter"]').tap();
+                await p.waitForFunction(g => globalThis.playgroundTrace().session.trace.split(/[\r\n]+/).includes(g.rows+' '+g.cols),grid);
+                if(process.env.ESC_QA_OUT)await p.screenshot({path:path.join(process.env.ESC_QA_OUT,'dream-mobile-shell.png')});
+                await p.locator('#keyboard').tap();
+                await p.locator('[data-demo="offworld"]').tap();
+                await p.waitForFunction(() => (globalThis.playgroundScreen?.()||'').includes('OPERATIONS / CASE INDEX'));
+                assert.deepEqual(await p.evaluate(() => globalThis.playgroundTrace().grid),{cols:100,rows:40});
+                await p.locator('[data-key="Tab"]').tap();
+                await p.waitForFunction(() => (globalThis.playgroundScreen?.()||'').includes('REGISTRY / SUBJECT SEARCH'));
+                if(process.env.ESC_QA_OUT)await p.screenshot({path:path.join(process.env.ESC_QA_OUT,'offworld-mobile.png')});
+                console.log('PASS: portrait reflow, editable keyboard bridge, touch Enter, PTY resize, fixed-grid mobile workspace');
+            } finally { await mobile.close(); }
+            assert.deepEqual(errors,[]);
         } catch (e) {
             const diagnostic = {
                 phase,

@@ -2,34 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Charade / ESCapade — Dream playground</title>
-<style>
-:root { color-scheme:dark; background:#262334; color:#e7e0f0; font:14px ui-monospace,monospace; }
-* { box-sizing:border-box; }
-body { margin:0; padding:clamp(12px,3vw,36px); }
-main { max-width:1200px; margin:auto; }
-header { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
-h1 { font-size:24px; margin:0; color:#ad8cff; }
-a { color:#94d0ff; }
-p { line-height:1.5; }
-nav { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
-button { font:inherit; color:#e7e0f0; background:#39334d; border:1px solid #61567a; border-radius:6px; padding:8px 12px; cursor:pointer; }
-button:hover:not(:disabled),button:focus-visible { border-color:#ff6ad5; }
-button:disabled { opacity:.45; cursor:default; }
-button[aria-pressed=true] { color:#262334; background:#ad8cff; }
-#stage { overflow:auto; border:1px solid #61567a; border-radius:8px; background:#262334; }
-canvas { display:block; width:900px; height:640px; outline:none; }
-canvas:focus-visible { outline:2px solid #94d0ff; outline-offset:-2px; }
-#status { min-height:1.5em; color:#94d0ff; }
-#status[data-error=true] { color:#ff91c4; }
-small { color:#b9afcb; }
-</style>
+<link rel="stylesheet" href="./terminal.css">
 </head>
 <body>
 <main>
-<header><h1>Charade / Dream</h1><small>ESCapade · Alpine Linux · unkernel</small></header>
-<p>Real C11 programs, running in Linux on your device. No remote shell or guest network.</p>
+<header><h1>Charade / Dream</h1><small>Linux · offline</small><a href="./">WASM demo</a></header>
 <nav aria-label="Demo selection">
 <button data-demo="offworld" disabled>OFFWORLD demo</button>
 <button data-demo="shell" disabled>Alpine shell</button>
@@ -48,9 +27,15 @@ small { color:#b9afcb; }
 </nav>
 </details>
 <p id="status" role="status" aria-live="polite">Preparing terminal…</p>
-<div id="stage"><canvas id="escapade" tabindex="0" aria-label="Interactive Linux terminal"></canvas></div>
-<p><small>OFFWORLD: Tab or click the terminal tabs to switch workspaces; Esc or Ctrl-Q returns to the guest shell. Share the current URL to open the same mode. Fictional records, offline only. Scroll horizontally on small screens. The ANSI demo does not negotiate CHARADE-X.</small></p>
-<p><a href="./">ESCapade baseline demo</a> · <a href="https://github.com/StraylightRunMOO/charade/blob/main/COMPONENTS.md">Component documentation</a> · <a href="./notices/">Distribution notices</a></p>
+<div id="stage"><canvas id="escapade" tabindex="0" aria-label="Interactive Linux terminal"></canvas><textarea id="terminal-input" aria-label="Terminal keyboard input" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="text" rows="1"></textarea></div>
+<nav id="terminal-keys" aria-label="Terminal keyboard">
+<button id="keyboard" type="button">Keyboard</button>
+<button type="button" data-key="Escape">Esc</button><button type="button" data-key="Tab">Tab</button>
+<button type="button" data-control aria-pressed="false">Ctrl</button>
+<button type="button" data-key="ArrowLeft" aria-label="Left">←</button><button type="button" data-key="ArrowUp" aria-label="Up">↑</button><button type="button" data-key="ArrowDown" aria-label="Down">↓</button><button type="button" data-key="ArrowRight" aria-label="Right">→</button>
+<button type="button" data-key="Backspace">⌫</button><button type="button" data-key="Enter">Enter</button>
+</nav>
+<footer><a href="./">ESCapade baseline demo</a> · <a href="https://github.com/StraylightRunMOO/charade/blob/main/COMPONENTS.md">Component documentation</a> · <a href="./notices/">Distribution notices</a></footer>
 </main>
 <script type="module" src="./src/playground.ts"></script>
 </body>

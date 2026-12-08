@@ -41,13 +41,36 @@ npm run preview --prefix ts -- --host 127.0.0.1
 ```
 
 The pinned SDK can boot custom EROFS images labelled kwroot, with its normal
-init and terminal server. Use a fresh nonpersistent boot. If the host does
-not support HTTP ranges, check whether the SDK can fall back to a whole-image
-download; measure rather than assuming. No rootfs, APKs or binaries added
+init and terminal server. Use a fresh nonpersistent boot. The playground uses one bounded full-image GET per boot and a read-only
+memory-backed disk; HTTP ranges are no longer required. No rootfs, APKs or binaries added
 to Git by this change. No claim of byte-identical builds or verified package
 versions. The release builder should archive exact inputs, corresponding
 source and notices, publish a checksum, and ideally adopt unkernel's
 upstream image-layout tooling for larger images.
+
+## Pages publishing and mobile support
+
+The Alpine Dream workflow builds the custom Zsh image, tests the static
+bundle under /spiritty/ and exercises both desktop and emulated mobile PTY
+input. It retains the exact signed APK inputs and image checksum reports.
+After the applicable corresponding-source and package license review,
+dispatch Alpine Dream from master with publish=true. Only a successful
+test job uploads ts/dist and deploys it. The ordinary Alpine playground
+workflow remains the stock-image fallback; deploying either replaces the
+same Pages site. Exact inputs are retained for review, not asserted to be
+a reproducible release lock or complete corresponding source.
+
+The standalone WASM demo does not require WebAssembly JSPI. The pinned
+unkernel Linux kernel does; Safari 27 and other JSPI-capable browsers
+can attempt boot, whereas Safari 26 and earlier cannot. An actual iPhone
+device acceptance test is still required for the software keyboard.
+
+The shell sizes its PTY to the viewport, including the reduced visual
+viewport when the keyboard opens. OFFWORLD and other fixed-grid apps
+retain a 100x40 terminal and pan on narrow screens. Tap Keyboard or tap
+the shell to type; use the accessory buttons for Esc, Tab, Ctrl and arrows.
+Ctrl is a one-shot modifier for ASCII letters. No keyboard is forced open
+by the asynchronous VM boot; mobile browsers require a trusted gesture.
 
 ## Acceptance
 

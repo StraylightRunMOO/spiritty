@@ -1,0 +1,30 @@
+/* Shared full-viewport terminal layout. */
+:root { color-scheme:dark; background:#262334; color:#e7e0f0; font:14px ui-monospace,monospace; }
+* { box-sizing:border-box; }
+html,body { margin:0; width:100%; height:100%; overflow:hidden; }
+body { height:var(--viewport-height,100dvh); }
+main { height:100%; min-height:0; display:flex; flex-direction:column; gap:6px; padding: max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left)); }
+header,nav,footer { display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex-shrink:0; }
+h1 { font-size:16px; margin:0; color:#ad8cff; }
+a { color:#94d0ff; }
+button { font:inherit; color:#e7e0f0; background:#39334d; border:1px solid #61567a; border-radius:5px; padding:6px 10px; cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+button[aria-pressed=true] { color:#262334; background:#ad8cff; }
+#stage { flex:1 1 0; min-height:0; min-width:0; position:relative; overflow:auto; background:#262334; overscroll-behavior:contain; }
+canvas { display:block; outline:none; touch-action:pan-x pan-y; }
+canvas:focus-visible { outline:1px solid #94d0ff; outline-offset:-1px; }
+canvas.fill { width:100%; height:100%; }
+#terminal-input { position:fixed; left:8px; top:8px; width:2px; height:2px; padding:0; border:0; opacity:.01; font-size:16px; resize:none; overflow:hidden; }
+#status { margin:0; font-size:12px; color:#94d0ff; flex-shrink:0; }
+#status[data-error=true] { color:#ff91c4; }
+#terminal-keys { flex-wrap:nowrap; overflow-x:auto; min-height:34px; }
+#terminal-keys button { flex-shrink:0; min-width:36px; }
+details { flex-shrink:0; }
+summary { cursor:pointer; color:#b9afcb; }
+footer { font-size:12px; }
+@media (pointer:coarse) {
+  button { min-height:40px; }
+  #terminal-keys { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); min-height:0; overflow:visible; }
+  #terminal-keys button { min-width:0; padding:4px 2px; font-size:12px; }
+  footer { display:none; }
+}
