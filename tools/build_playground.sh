@@ -6,7 +6,20 @@ charade="$(cd "$charade" && pwd)"
 rev=a5ca70cf9ad4772804f97db5ac5104bd52efe217
 test "$(git -C "$charade" rev-parse HEAD)" = "$rev" || { echo "Expected Charade $rev" >&2; exit 1; }
 version=0.3.0-261202-b033dc7
-npm install --prefix "$root/ts" --no-save --package-lock=false --ignore-scripts "unkernel@$version"
+# Never re-resolve the frontend dependency tree established by npm ci.
+# npm install --no-save --package-lock=false can prune native optional
+# Rollup/esbuild packages even when they are present in the checked-in lock.
+sdk_dir="$(mktemp -d)"
+trap 'rm -rf -- "$sdk_dir"' EXIT
+npm install --prefix "$sdk_dir" --no-save --package-lock=false --ignore-scripts --omit=dev "unkernel@$version"
+# Fail early if the locked frontend installation lacks its native tools.
+# This checks actual module loading and esbuild execution, not just filenames.
+(cd "$root/ts" && node --input-type=module -e '
+  await import("rollup");
+  const {transformSync} = await import("esbuild");
+  transformSync("const x: number = 1", {loader: "ts"});
+  console.log("PASS: frontend native Rollup and esbuild");
+')
 cmake -S "$charade" -B "$root/build-guest" \
   -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
   -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_EXE_LINKER_FLAGS=-static \
@@ -30,4 +43,4 @@ for target in "${targets[@]}"; do
   fi
   install -m 644 "$bin" "$root/ts/public/guest/$target"
 done
-node "$root/ts/tools/stage-unkernel.mjs" "$charade" "$version"
+node "$root/ts/tools/stage-unkernel.mjs" "$charade" "$version" "$sdk_dir/node_modules/unkernel"
