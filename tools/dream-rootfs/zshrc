@@ -1,0 +1,56 @@
+# Dream — interactive Zsh for the ESCapade Alpine playground.
+# No downloads, plugin manager, or startup network access.
+
+HISTFILE=$HOME/.zsh_history
+HISTSIZE=2000
+SAVEHIST=1000
+setopt HIST_IGNORE_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
+setopt AUTO_CD INTERACTIVE_COMMENTS
+bindkey -e
+bindkey '^[[A' up-line-or-search
+bindkey '^[[B' down-line-or-search
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+
+autoload -Uz compinit
+compinit -d "$HOME/.zcompdump"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+
+# No subprocesses in the default prompt. Use real terminal SGR colors.
+PROMPT='%F{#ad8cff}charade%f %F{#94d0ff}%~%f %(?..%F{#ff6ad5}[%?]%f )%F{#ff6ad5}❯%f '
+RPROMPT='%F{#8795e8}alpine / arm64%f'
+
+alias ll='ls -lah --color=auto'
+alias la='ls -A --color=auto'
+alias lab='charade_lab'
+alias components='charade_components'
+alias motion='charade_motion'
+alias dashboard='charade_dashboard'
+alias layout='charade_layout'
+alias editor='charade_editor'
+alias counter='charade_counter'
+
+demos() {
+    print -P '%F{#ad8cff}CHARADE / DREAM%f'
+    print -P '%F{#94d0ff}lab%f          Interactive component laboratory'
+    print -P '%F{#94d0ff}components%f   Stock component specimens'
+    print -P '%F{#94d0ff}motion%f       Analytic animation'
+    print -P '%F{#94d0ff}dashboard%f    Composition and layout'
+    print -P '%F{#94d0ff}layout%f       Compact layout engine'
+    print -P '%F{#94d0ff}editor%f       Text editing'
+    print -P '%F{#94d0ff}counter%f      Message-driven runtime'
+}
+
+# Alpine's packaged plugins; highlighting must be sourced last.
+for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
+    plugin_file=/usr/share/zsh/plugins/$plugin/$plugin.plugin.zsh
+    if [[ -r $plugin_file ]]; then
+        source "$plugin_file"
+    elif [[ -r /usr/share/zsh/plugins/$plugin/$plugin.zsh ]]; then
+        source "/usr/share/zsh/plugins/$plugin/$plugin.zsh"
+    fi
+done
+unset plugin plugin_file
