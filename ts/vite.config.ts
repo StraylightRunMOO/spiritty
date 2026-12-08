@@ -26,6 +26,12 @@ export default defineConfig({
             "Cross-Origin-Embedder-Policy": "require-corp",
         },
     },
+    // Vite preview inherits server.headers by default. Deliberately omit
+    // COOP/COEP for the static-host acceptance test (GitHub Pages).
+    // Keep dev-server isolation available for shared-memory experiments.
+    preview: {
+        headers: {},
+    },
     build: {
         target: "es2022",
         outDir: "dist",
