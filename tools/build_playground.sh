@@ -16,6 +16,7 @@ targets=(lab components motion dashboard layout editor counter)
 for i in "${!targets[@]}"; do targets[$i]="charade_${targets[$i]}"; done
 cmake --build "$root/build-guest" -j2 --target "${targets[@]}"
 mkdir -p "$root/ts/public/guest"
+install -m 644 "$root/tools/dream-rootfs/ashrc" "$root/ts/public/guest/dream-shrc"
 for target in "${targets[@]}"; do
   bin="$root/build-guest/$target"
   aarch64-linux-gnu-readelf -h "$bin" | grep -q 'AArch64'
