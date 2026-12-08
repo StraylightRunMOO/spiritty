@@ -1,0 +1,70 @@
+name: Alpine playground
+on:
+  push:
+    branches: [feature/alpine-playground]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish after browser tests and corresponding-source review
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: StraylightRunMOO/charade
+          ref: a5ca70cf9ad4772804f97db5ac5104bd52efe217
+          path: vendor/charade
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '5.0.7'
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - run: npm ci --prefix ts
+      - run: bash tools/build_playground.sh vendor/charade
+      - run: emcmake cmake -S . -B build-wasm -DESC_BUILD_WASM=ON -DESC_BUILD_EXAMPLES=OFF -DESC_FONT_BACKEND=LITE -DCMAKE_BUILD_TYPE=Release
+      - run: PATH="$PWD/ts/node_modules/.bin:$PATH" cmake --build build-wasm -j2
+      - run: npm run build --prefix ts
+      - run: cd ts && npx playwright install --with-deps chromium
+      - name: Test static production build without isolation headers
+        run: |
+          npm run preview --prefix ts -- --host 127.0.0.1 --port 4173 > /tmp/esc-preview.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/playground.html >/dev/null; then break; fi
+            sleep 1
+          done
+          mkdir -p /tmp/playground-qa
+          ESC_QA_OUT=/tmp/playground-qa node tools/playground_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playground-qa
+          path: /tmp/playground-qa
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        with:
+          path: ts/dist
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Deploy verified playground
+        uses: actions/deploy-pages@v4
+        id: deployment
